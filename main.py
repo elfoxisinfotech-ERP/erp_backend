@@ -43,7 +43,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="ERP API", lifespan=lifespan)
-
 app.add_middleware(CsrfMiddleware)
 app.add_middleware(AccessTokenMiddleware)
 app.add_middleware(
