@@ -30,18 +30,6 @@ jobs:
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.sha }}
 
-      - name: Copy the stack onto VPS 1
-        if: env.SSH_HOST != ''
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_KEY }}
-          port: ${{ secrets.SSH_PORT || 22 }}
-          source: deploy/docker-compose.yml,deploy/Caddyfile,deploy/nginx.conf,deploy/remote.sh
-          target: /opt/erp
-          strip_components: 1
-
       - name: Pull and restart
         if: env.SSH_HOST != ''
         uses: appleboy/ssh-action@v1.2.2
