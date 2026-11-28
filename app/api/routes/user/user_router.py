@@ -15,6 +15,8 @@ from app.api.routes.user.user_schemas import (
     RoleUpdate,
     UserCreate,
     UserRead,
+    UserRemove,
+    UserRemoveResult,
     UserUpdate,
 )
 from app.api.schemas.common import MessageResponse
@@ -123,6 +125,16 @@ async def update_user(
     actor: AdminUserDep,
 ) -> UserRead:
     return await service.update_user(user_id, data, actor)
+
+
+@router.post("/users/{user_id}/remove", response_model=UserRemoveResult)
+async def remove_user(
+    user_id: UUID,
+    data: UserRemove,
+    service: UserServiceDep,
+    actor: AdminUserDep,
+) -> UserRemoveResult:
+    return await service.remove_user(user_id, actor, reason=data.reason, notify=True)
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

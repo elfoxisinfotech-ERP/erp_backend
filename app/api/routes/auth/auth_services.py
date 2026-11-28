@@ -99,6 +99,18 @@ async def revoke_refresh_tokens(session: AsyncSession, user_id: UUID) -> None:
     await session.execute(delete(RefreshToken).where(RefreshToken.user_id == user_id))
 
 
+def _role_label(role_name: str | None) -> str:
+    labels = {
+        "super_admin": "Super admin",
+        "admin": "Admin",
+        "accountant": "Accountant",
+        "staff": "Staff",
+    }
+    if not role_name:
+        return "Member"
+    return labels.get(role_name, role_name)
+
+
 class AuthService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -156,6 +168,18 @@ class AuthService:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Invite was not sent because email is unavailable",
             ) from exc
+        from app.api.routes.activity.activity_services import record_activity
+
+        full_name = " ".join(part for part in (invite.first_name, invite.last_name) if part)
+        await record_activity(
+            self.session,
+            kind="personnel",
+            summary=f"Added {full_name} as {_role_label(role.role_name)}",
+            ref_type="user_invite",
+            ref_id=invite.id,
+            actor_id=actor.id,
+            link="/users",
+        )
         await commit_or_conflict(self.session)
         return MessageResponse(message="Invite sent")
 

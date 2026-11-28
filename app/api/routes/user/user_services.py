@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -16,6 +17,7 @@ from app.api.routes.auth.rate_limit import (
 )
 from app.api.routes.user.user_model import MANAGED_BY_ADMIN, SYSTEM_ROLES, Role, User
 from app.api.security.permissions import can_manage_role
+from app.api.routes.activity.activity_services import record_activity
 from app.api.routes.user.user_schemas import (
     PasswordChangeRequest,
     ProfileUpdate,
@@ -24,8 +26,12 @@ from app.api.routes.user.user_schemas import (
     RoleUpdate,
     UserCreate,
     UserRead,
+    UserRemoveResult,
     UserUpdate,
 )
+from app.utility.email import EmailSendError, send_email
+
+logger = logging.getLogger(__name__)
 from app.api.schemas.common import MessageResponse
 from app.api.schemas.pagination import PaginatedResponse, PaginationParams
 from app.config import auth_settings
@@ -41,6 +47,22 @@ from app.db.repository import (
 
 
 _IDENTITY_FIELDS = ("first_name", "last_name", "email")
+_ROLE_LABELS = {
+    "super_admin": "Super admin",
+    "admin": "Admin",
+    "accountant": "Accountant",
+    "staff": "Staff",
+}
+
+
+def _display_name(user: User) -> str:
+    return " ".join(part for part in (user.first_name, user.last_name) if part).strip() or user.email
+
+
+def _role_label(role_name: str | None) -> str:
+    if not role_name:
+        return "Member"
+    return _ROLE_LABELS.get(role_name, role_name)
 
 
 class UserService:
@@ -92,6 +114,17 @@ class UserService:
         payload["password"] = hash_password(data.password)
         row = User.model_validate(payload)
         self.session.add(row)
+        await self.session.flush()
+        role = await self.session.get(Role, row.role_id)
+        await record_activity(
+            self.session,
+            kind="personnel",
+            summary=f"Added {_display_name(row)} as {_role_label(role.role_name if role else None)}",
+            ref_type="user",
+            ref_id=row.id,
+            actor_id=actor.id,
+            link="/users",
+        )
         await commit_or_conflict(self.session)
         await self.session.refresh(row)
         return await self._read(row)
@@ -135,12 +168,62 @@ class UserService:
         return await self._read(row)
 
     async def delete_user(self, user_id: UUID, actor: User) -> None:
+        await self.remove_user(user_id, actor, reason=None, notify=False)
+
+    async def remove_user(
+        self, user_id: UUID, actor: User, *, reason: str | None, notify: bool
+    ) -> UserRemoveResult:
         row = await get_or_404(self.session, User, user_id)
+        if row.id == actor.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You cannot remove your own account",
+            )
         await self._guard_can_manage(actor, row.role_id)
         await self._guard_last_super_admin(row, None)
+        role = await self.session.get(Role, row.role_id)
+        name = _display_name(row)
+        label = _role_label(role.role_name if role else None)
+        note = (reason or "").strip()
+        if notify and not note:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Write why this member is being removed",
+            )
+        emailed = False
+        if notify and row.email.strip():
+            try:
+                await send_email(
+                    row.email,
+                    (
+                        f"Hello {row.first_name},\n\n"
+                        "Your access to the ERP has ended.\n\n"
+                        f"Reason: {note}\n\n"
+                        "Thank you for your service."
+                    ),
+                    "Your ERP access has ended",
+                )
+                emailed = True
+            except (EmailSendError, ValueError):
+                logger.warning("removal email was not delivered to %s", row.email)
+        summary = f"Removed {name} ({label})"
+        if note:
+            summary = f"{summary}. {note}"
+        if notify and not emailed:
+            summary = f"{summary} The notice could not be emailed."
+        await record_activity(
+            self.session,
+            kind="personnel",
+            summary=summary,
+            ref_type="user",
+            ref_id=row.id,
+            actor_id=actor.id,
+            link="/users",
+        )
         await revoke_refresh_tokens(self.session, row.id)
         await self.session.delete(row)
         await commit_or_conflict(self.session)
+        return UserRemoveResult(emailed=emailed)
 
     async def change_password(
         self, user: User, data: PasswordChangeRequest
