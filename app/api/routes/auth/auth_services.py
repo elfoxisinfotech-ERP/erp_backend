@@ -125,6 +125,11 @@ class AuthService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You cannot invite this role",
             )
+        if role.role_name == "super_admin":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only one super admin is allowed",
+            )
         email = data.email.strip().lower()
         existing = await self.session.scalar(select(User).where(User.email == email))
         if existing is not None:
@@ -190,6 +195,12 @@ class AuthService:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="An account already exists for this invite",
+            )
+        invited_role = await self.session.get(Role, invite.role_id)
+        if invited_role is not None and invited_role.role_name == "super_admin":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only one super admin is allowed",
             )
         user = User(
             first_name=invite.first_name,

@@ -46,6 +46,7 @@ from app.db.repository import (
 )
 
 
+_KEEPER_SUPER_ADMIN = "elfoxisinfotech.team@gmail.com"
 _IDENTITY_FIELDS = ("first_name", "last_name", "email")
 _ROLE_LABELS = {
     "super_admin": "Super admin",
@@ -109,6 +110,7 @@ class UserService:
 
     async def create_user(self, data: UserCreate, actor: User) -> UserRead:
         await self._guard_super_admin_assignment(actor, data.role_id)
+        await self._guard_single_super_admin(data.role_id)
         payload = data.model_dump()
         payload["email"] = data.email.strip().lower()
         payload["password"] = hash_password(data.password)
@@ -147,6 +149,8 @@ class UserService:
         changes = data.model_dump(exclude_unset=True)
         if "role_id" in changes and changes["role_id"] is not None:
             await self._guard_super_admin_assignment(actor, changes["role_id"])
+            await self._guard_single_super_admin(changes["role_id"], current=row)
+            await self._guard_keeper_super_admin(row, changes["role_id"])
             await self._guard_last_super_admin(row, changes["role_id"])
         if "first_name" in changes and changes["first_name"] is not None:
             changes["first_name"] = changes["first_name"].strip()
@@ -180,6 +184,7 @@ class UserService:
                 detail="You cannot remove your own account",
             )
         await self._guard_can_manage(actor, row.role_id)
+        await self._guard_keeper_super_admin(row, None)
         await self._guard_last_super_admin(row, None)
         role = await self.session.get(Role, row.role_id)
         name = _display_name(row)
@@ -304,6 +309,17 @@ class UserService:
     async def _guard_super_admin_assignment(self, actor: User, role_id: UUID) -> None:
         await self._guard_can_manage(actor, role_id)
 
+    async def _guard_single_super_admin(self, role_id: UUID, *, current: User | None = None) -> None:
+        role = await self.session.get(Role, role_id)
+        if role is None or role.role_name != "super_admin":
+            return
+        if current is not None and current.role_id == role_id:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only one super admin is allowed",
+        )
+
     async def _guard_can_manage(self, actor: User, role_id: UUID) -> None:
         role = await get_or_404(self.session, Role, role_id)
         actor_role = await get_or_404(self.session, Role, actor.role_id)
@@ -311,6 +327,23 @@ class UserService:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You cannot manage this role",
+            )
+
+    async def _guard_keeper_super_admin(self, user: User, next_role_id: UUID | None) -> None:
+        if user.email.strip().lower() != _KEEPER_SUPER_ADMIN:
+            return
+        role = await self.session.get(Role, user.role_id)
+        if role is None or role.role_name != "super_admin":
+            return
+        if next_role_id == user.role_id:
+            return
+        total = await self.session.scalar(
+            select(func.count()).select_from(User).where(User.role_id == user.role_id)
+        )
+        if int(total or 0) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Remove the other super admin first. elfoxisinfotech.team@gmail.com stays.",
             )
 
     async def _guard_last_super_admin(self, user: User, next_role_id: UUID | None) -> None:
