@@ -45,5 +45,5 @@ jobs:
           port: ${{ secrets.SSH_PORT || 22 }}
           envs: GHCR_TOKEN,GHCR_USER
           script: |
+            set -euo pipefail
             bash /opt/erp/remote.sh
-            cd /opt/erp && docker compose exec -T nginx nginx -s reload
