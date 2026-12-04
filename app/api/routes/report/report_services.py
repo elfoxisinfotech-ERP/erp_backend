@@ -4,6 +4,8 @@ import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from uuid import UUID
+
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -151,6 +153,57 @@ class ReportService:
             )
             items.append({"kind": "raw_material", "id": material["id"], "name": material["name"], **snapshot})
         return items
+
+    async def inventory_holds(self, kind: str, item_id: UUID) -> list[dict]:
+        column = "r.product_id" if kind == "product" else "r.raw_material_id"
+        rows = (
+            await self.session.execute(
+                text(
+                    f"""
+                    SELECT r.quantity::text AS quantity,
+                           j.id::text AS job_id,
+                           p.product_name AS job_name,
+                           so.id::text AS order_id,
+                           c.name AS customer_name
+                    FROM stock_reservations r
+                    LEFT JOIN production_job_inputs i
+                      ON r.source_type = 'production_job_input' AND i.id = r.source_id
+                    LEFT JOIN production_jobs j ON j.id = i.job_id
+                    LEFT JOIN products p ON p.id = j.product_id
+                    LEFT JOIN sales_order_lines sl
+                      ON r.source_type = 'sales_order_line' AND sl.id = r.source_id
+                    LEFT JOIN sales_orders so ON so.id = sl.sales_order_id
+                    LEFT JOIN customers c ON c.id = so.customer_id
+                    WHERE r.status = 'held' AND {column} = :item_id
+                    """
+                ),
+                {"item_id": item_id},
+            )
+        ).mappings()
+        holds: list[dict] = []
+        for row in rows:
+            if row["job_id"]:
+                holds.append({
+                    "quantity": row["quantity"],
+                    "label": row["job_name"] or "Job",
+                    "kind": "job",
+                    "to": f"/production?job={row['job_id']}",
+                })
+            elif row["order_id"]:
+                holds.append({
+                    "quantity": row["quantity"],
+                    "label": f"Order · {row['customer_name'] or 'Customer'}",
+                    "kind": "order",
+                    "to": "/sales",
+                })
+            else:
+                holds.append({
+                    "quantity": row["quantity"],
+                    "label": "Held stock",
+                    "kind": "hold",
+                    "to": None,
+                })
+        return holds
 
     async def ca_csv(self, month: str) -> tuple[str, str]:
         try:

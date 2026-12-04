@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from app.api.db_dependency import PGSessionDep
@@ -70,6 +70,20 @@ async def production_report(
     if name == "staff":
         forbid()
     return await service.production_report()
+
+
+@router.get("/reports/inventory/holds")
+async def inventory_holds(
+    service: ReportServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+    kind: str = Query(...),
+    id: UUID = Query(...),
+) -> list[dict]:
+    await _role(session, user)
+    if kind not in {"product", "raw_material"}:
+        raise HTTPException(status_code=400, detail="kind must be product or raw_material")
+    return await service.inventory_holds(kind, id)
 
 
 @router.get("/reports/inventory")
