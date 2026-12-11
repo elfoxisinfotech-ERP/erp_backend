@@ -76,6 +76,7 @@ class DepartmentActive(BaseModel):
     inputs: list[DepartmentInput]
     allows_send_out: bool = False
     standard_scrap_percent: Decimal | None = None
+    finish_quantity: Decimal = Decimal("0")
     outside: list["OutsideOpen"] = Field(default_factory=list)
     sends: list["DeskSend"] = Field(default_factory=list)
 
@@ -133,6 +134,7 @@ class DepartmentMachine(BaseModel):
 class DepartmentRead(BaseModel):
     operation_id: UUID
     name: str
+    default_scrap_percent: Decimal = Decimal("5")
     workers: list[WorkerRead]
     machines: list[DepartmentMachine] = []
     active: list[DepartmentActive]

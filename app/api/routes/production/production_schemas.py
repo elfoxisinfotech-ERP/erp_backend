@@ -163,6 +163,7 @@ class StageRead(BaseModel):
     problem_machine_name: str | None = None
     allows_send_out: bool = False
     standard_scrap_percent: Decimal | None = None
+    finish_quantity: Decimal = Decimal("0")
     outside_quantity: Decimal = Decimal("0")
     sends: list["SendRead"] = Field(default_factory=list)
 

@@ -33,6 +33,7 @@ from app.api.routes.production.production_model import (
     ProductionJobInput,
     ProductionJobStage,
 )
+from app.api.routes.production.scrap_rule import department_percent, finish_good
 from app.api.routes.raw_material.raw_material_model import RawMaterial
 from app.db.repository import commit_or_conflict, get_or_404
 
@@ -167,6 +168,7 @@ class DepartmentService:
             )
         ).all()
         job_ids = {job.id for _, job, _, _ in active_rows}
+        earlier_by_stage = await self._earlier_scrap(job_ids)
         inputs = await self._inputs(job_ids)
         sends_by_stage = await self._open_sends([stage.id for stage, _, _, _ in active_rows])
         by_operation: dict[UUID, DepartmentRead] = {}
@@ -179,6 +181,7 @@ class DepartmentService:
             by_operation[operation.id] = DepartmentRead(
                 operation_id=operation.id,
                 name=operation.name,
+                default_scrap_percent=operation.default_scrap_percent,
                 workers=people,
                 machines=[
                     DepartmentMachine(id=row.id, name=row.name, status=row.status, note=row.note)
@@ -197,7 +200,9 @@ class DepartmentService:
             scrap = Decimal(stage.scrap_quantity or 0)
             sends = sends_by_stage.get(stage.id, [])
             outside_qty = sum((row.still_out for row in sends if row.still_out > 0), Decimal("0"))
-            remaining = Decimal(job.quantity) - good - outside_qty
+            percent = department_percent(stage.standard_scrap_percent, bucket.default_scrap_percent)
+            target = finish_good(job.quantity, earlier_by_stage.get(stage.id, Decimal("0")), scrap, percent)
+            remaining = target - good - outside_qty
             if remaining < 0:
                 remaining = Decimal("0")
             bucket.active.append(
@@ -220,6 +225,7 @@ class DepartmentService:
                     inputs=inputs.get(job.id, []),
                     allows_send_out=bool(stage.allows_send_out),
                     standard_scrap_percent=stage.standard_scrap_percent,
+                    finish_quantity=target,
                     outside=[
                         OutsideOpen(supplier_name=row.supplier_name, quantity=row.still_out)
                         for row in sends
@@ -298,6 +304,35 @@ class DepartmentService:
             counts.sort(key=lambda item: (-item.stages, item.name))
             bucket.per_worker = counts
         return list(by_operation.values())
+
+    async def _earlier_scrap(self, job_ids: set[UUID]) -> dict[UUID, Decimal]:
+        """Scrap already taken by earlier stages, keyed by the stage that is working now."""
+        if not job_ids:
+            return {}
+        rows = (
+            await self.session.execute(
+                select(
+                    ProductionJobStage.id,
+                    ProductionJobStage.job_id,
+                    ProductionJobStage.position,
+                    ProductionJobStage.scrap_quantity,
+                    ProductionJobStage.status,
+                ).where(ProductionJobStage.job_id.in_(job_ids))  # type: ignore[attr-defined]
+            )
+        ).all()
+        by_job: dict[UUID, list] = {}
+        for stage_id, job_id, position, scrap, status in rows:
+            by_job.setdefault(job_id, []).append((stage_id, position, Decimal(scrap or 0), status))
+        earlier: dict[UUID, Decimal] = {}
+        for stages in by_job.values():
+            for stage_id, position, _, status in stages:
+                if status != "active":
+                    continue
+                earlier[stage_id] = sum(
+                    (scrap for _, other_position, scrap, _ in stages if other_position < position),
+                    Decimal("0"),
+                )
+        return earlier
 
     async def _inputs(self, job_ids: set[UUID]) -> dict[UUID, list[DepartmentInput]]:
         inputs: dict[UUID, list[DepartmentInput]] = {}
