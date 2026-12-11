@@ -1,6 +1,7 @@
+from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Text, UniqueConstraint
+from sqlalchemy import Numeric, Text, UniqueConstraint
 from sqlmodel import Field
 
 from app.db.base import Entity
@@ -11,6 +12,11 @@ class Operation(Entity, table=True):
 
     name: str = Field(max_length=150, unique=True, nullable=False, index=True)
     description: str | None = Field(default=None, sa_type=Text, nullable=True)
+    default_scrap_percent: Decimal = Field(
+        default=Decimal("5"),
+        sa_type=Numeric(6, 2),
+        nullable=False,
+    )
 
 
 class UserOperation(Entity, table=True):

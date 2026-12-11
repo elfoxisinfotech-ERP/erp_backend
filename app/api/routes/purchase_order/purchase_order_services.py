@@ -130,9 +130,7 @@ class PurchaseFlowService:
         ]
 
     async def create_order(self, data: dict, actor: User) -> dict:
-        from decimal import Decimal
-
-        from app.api.routes.purchase_order.purchase_order_model import PurchaseOrder, PurchaseOrderLine
+        from app.api.routes.purchase_order.purchase_order_model import PurchaseOrder
         from app.api.routes.supplier.supplier_model import Supplier
 
         supplier = await get_or_404(self.session, Supplier, data["supplier_id"])

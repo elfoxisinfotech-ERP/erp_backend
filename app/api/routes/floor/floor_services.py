@@ -36,7 +36,6 @@ from app.api.routes.floor.floor_schemas import (
     WorkerTimeline,
 )
 from app.api.routes.operation.operation_model import Operation
-from app.api.routes.product.product_model import MeasurementUnit, Product
 from app.api.routes.production.production_model import ProductionJob
 from app.api.routes.user.user_model import User
 from app.api.schemas.pagination import PaginatedResponse, PaginationParams

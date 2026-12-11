@@ -55,6 +55,9 @@ class OperationService:
             current.name.lower(),
         ):
             raise HTTPException(status_code=409, detail="This operation name is part of the plant route")
+        if data.default_scrap_percent is None and "default_scrap_percent" in data.model_fields_set:
+            data = data.model_copy(deep=True)
+            data.model_fields_set.discard("default_scrap_percent")
         row = await update_model(self.session, Operation, operation_id, data)
         return OperationRead.model_validate(row)
 

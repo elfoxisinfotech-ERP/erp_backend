@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -16,6 +16,7 @@ from app.api.routes.notification.notification_services import notify
 from app.api.routes.operation.operation_model import Operation
 from app.api.routes.product.product_model import Product, ProductComponent, ProductRouteStep
 from app.api.routes.production.job_flow import next_status
+from app.api.routes.production.scrap_rule import allowance_scrap, department_percent, finish_good
 from app.api.routes.production.production_model import (
     ProductionJob,
     ProductionJobInput,
@@ -196,6 +197,14 @@ class ProductionService:
         operation_ids = [item[0] for item in chosen]
         if not operation_ids:
             raise HTTPException(status_code=400, detail="Choose at least one operation")
+        op_rows = list(
+            await self.session.scalars(select(Operation).where(Operation.id.in_(operation_ids)))  # type: ignore[attr-defined]
+        )
+        op_defaults = {row.id: row.default_scrap_percent for row in op_rows}
+        chosen = [
+            (operation_id, send_out, department_percent(scrap_percent, op_defaults.get(operation_id)))
+            for operation_id, send_out, scrap_percent in chosen
+        ]
         first = await get_or_404(self.session, Operation, operation_ids[0])
         if data.assigned_user_id is not None:
             await get_or_404(self.session, User, data.assigned_user_id)
@@ -312,11 +321,20 @@ class ProductionService:
             raise HTTPException(status_code=400, detail="Shaping needs a first-piece yes or no")
         workers = await self._resolve_workers(stage.operation_id, data)
         outside = await self._outside_open(stage.id)
-        remaining = qty(job.quantity) - qty(stage.good_quantity) - outside
+        percent = department_percent(stage.standard_scrap_percent, operation.default_scrap_percent)
+        earlier = await self._earlier_scrap(job.id, stage.position)
+        target = finish_good(
+            job.quantity,
+            earlier,
+            qty(stage.scrap_quantity) + qty(data.scrap_quantity),
+            percent,
+        )
+        remaining = target - qty(stage.good_quantity) - outside
         if remaining < 0:
             remaining = Decimal("0")
         made = qty(data.quantity) if data.quantity is not None else remaining
-        if made <= 0:
+        already_there = qty(stage.good_quantity) >= target and outside == 0
+        if made <= 0 and not already_there:
             raise HTTPException(status_code=400, detail="Enter how many were finished")
         if outside > 0 and made > remaining:
             raise HTTPException(status_code=400, detail="Pieces still outside cannot be marked done")
@@ -331,15 +349,16 @@ class ProductionService:
         if stage.started_at is None:
             stage.started_at = _now()
         self.session.add(stage)
-        await self._floor_line(
-            job,
-            stage,
-            workers,
-            actor,
-            output_quantity=made,
-            scrap_quantity=Decimal("0"),
-            notes=data.notes,
-        )
+        if made > 0:
+            await self._floor_line(
+                job,
+                stage,
+                workers,
+                actor,
+                output_quantity=made,
+                scrap_quantity=Decimal("0"),
+                notes=data.notes,
+            )
         if qty(data.scrap_quantity) > 0:
             stage.scrap_quantity = qty(stage.scrap_quantity) + qty(data.scrap_quantity)
             self.session.add(stage)
@@ -353,8 +372,9 @@ class ProductionService:
                 notes="other",
             )
         sheet_note = await self._record_cutting(job, operation, data, actor)
-        if qty(stage.good_quantity) < qty(job.quantity):
-            partial = f"Recorded {made} good at {operation.name}. {stage.good_quantity} of {job.quantity} so far · by {stage.worker_name}"
+        finished = qty(stage.good_quantity) >= target and outside == 0
+        if not finished:
+            partial = f"Recorded {made} good at {operation.name}. {stage.good_quantity} of {target} so far · by {stage.worker_name}"
             if sheet_note:
                 partial = f"{partial}. {sheet_note}"
             self._append_event(
@@ -368,6 +388,20 @@ class ProductionService:
             self.session.add(job)
             await commit_or_conflict(self.session)
             return await self._detail(job)
+        if qty(stage.scrap_quantity) == 0:
+            allowance = allowance_scrap(job.quantity, percent)
+            if allowance > 0:
+                stage.scrap_quantity = allowance
+                self.session.add(stage)
+                await self._floor_line(
+                    job,
+                    stage,
+                    workers,
+                    actor,
+                    output_quantity=Decimal("0"),
+                    scrap_quantity=allowance,
+                    notes="standard",
+                )
         stage.status = "done"
         stage.completed_at = _now()
         self.session.add(stage)
@@ -967,7 +1001,7 @@ class ProductionService:
 
         await get_or_404(self.session, Supplier, data.supplier_id)
         outside = await self._outside_open(stage.id)
-        room = qty(job.quantity) - qty(stage.good_quantity) - outside
+        room = await self._finish_good(job, stage) - qty(stage.good_quantity) - outside
         if room < 0:
             room = Decimal("0")
         if qty(data.quantity) > room:
@@ -1104,6 +1138,19 @@ class ProductionService:
             .order_by(ProductRouteStep.position)
         )
         return [row.operation_id for row in rows]
+
+    async def _earlier_scrap(self, job_id: UUID, position: int) -> Decimal:
+        stages = await self._stages(job_id)
+        return sum((qty(item.scrap_quantity) for item in stages if item.position < position), Decimal("0"))
+
+    async def _finish_good(self, job: ProductionJob, stage: ProductionJobStage) -> Decimal:
+        operation = await self.session.get(Operation, stage.operation_id)
+        percent = department_percent(
+            stage.standard_scrap_percent,
+            operation.default_scrap_percent if operation else None,
+        )
+        earlier = await self._earlier_scrap(job.id, stage.position)
+        return finish_good(job.quantity, earlier, stage.scrap_quantity, percent)
 
     async def _stages(self, job_id: UUID) -> list[ProductionJobStage]:
         result = await self.session.scalars(
@@ -1368,6 +1415,7 @@ class ProductionService:
         stage_rows = await self._stages(job.id)
         send_map = await self._sends_by_stage(job.id)
         stages: list[StageRead] = []
+        earlier_scrap = Decimal("0")
         for stage in stage_rows:
             operation = await self.session.get(Operation, stage.operation_id)
             machine_name = None
@@ -1376,6 +1424,12 @@ class ProductionService:
                 machine_name = machine.name if machine else None
             sends = send_map.get(stage.id, [])
             outside_quantity = sum((row.still_out for row in sends if row.still_out > 0), Decimal("0"))
+            percent = department_percent(
+                stage.standard_scrap_percent,
+                operation.default_scrap_percent if operation else None,
+            )
+            finish = finish_good(job.quantity, earlier_scrap, stage.scrap_quantity, percent)
+            earlier_scrap += qty(stage.scrap_quantity)
             stages.append(
                 StageRead.model_validate(stage).model_copy(
                     update={
@@ -1383,6 +1437,7 @@ class ProductionService:
                         "problem_machine_name": machine_name,
                         "sends": sends,
                         "outside_quantity": outside_quantity,
+                        "finish_quantity": finish,
                     }
                 )
             )

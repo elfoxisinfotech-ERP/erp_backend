@@ -357,15 +357,22 @@ class InventoryService:
         product_id: UUID | None,
         raw_material_id: UUID | None,
         user_id: UUID | None,
+        start: datetime | None = None,
+        end: datetime | None = None,
         limit: int = 100,
     ) -> list[InventoryMovement]:
-        query = select(InventoryMovement).order_by(InventoryMovement.created_at.desc()).limit(limit)
+        cap = 1000 if start is not None or end is not None else limit
+        query = select(InventoryMovement).order_by(InventoryMovement.created_at.desc()).limit(cap)
         if product_id is not None:
             query = query.where(InventoryMovement.product_id == product_id)
         if raw_material_id is not None:
             query = query.where(InventoryMovement.raw_material_id == raw_material_id)
         if user_id is not None:
             query = query.where(InventoryMovement.user_id == user_id)
+        if start is not None:
+            query = query.where(InventoryMovement.created_at >= start)
+        if end is not None:
+            query = query.where(InventoryMovement.created_at < end)
         result = await self.session.scalars(query)
         return list(result)
 

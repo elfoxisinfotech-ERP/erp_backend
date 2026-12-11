@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, status
 
 from app.api.dependencies import CurrentUserDep, ProductServiceDep, PGSessionDep
 from app.api.routes.product.product_schemas import (
