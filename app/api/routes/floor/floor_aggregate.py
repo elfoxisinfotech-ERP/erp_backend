@@ -155,6 +155,103 @@ def daily_series(facts: list[FloorFact], worker_id: str) -> list[dict]:
     return [rows[key] for key in sorted(rows)]
 
 
+def previous_calendar_month(today: date) -> tuple[date, date]:
+    """The calendar month before `today`, first day through last day."""
+
+    first_of_this = today.replace(day=1)
+    last_of_prev = first_of_this.fromordinal(first_of_this.toordinal() - 1)
+    return last_of_prev.replace(day=1), last_of_prev
+
+
+def _dominant(bucket: dict[str, Decimal]) -> str | None:
+    best_unit: str | None = None
+    best_amount = Decimal("-1")
+    for unit, amount in bucket.items():
+        tied = amount == best_amount and (best_unit is None or unit > best_unit)
+        if amount > best_amount or tied:
+            best_amount = amount
+            best_unit = unit
+    if best_unit is None or best_amount <= 0:
+        return None
+    return best_unit
+
+
+def _days(start: date, end: date) -> list[date]:
+    days: list[date] = []
+    cursor = start
+    while cursor <= end:
+        days.append(cursor)
+        cursor = cursor.fromordinal(cursor.toordinal() + 1)
+    return days
+
+
+def _fact_quantity(fact: FloorFact, kind: str) -> tuple[str | None, Decimal | None]:
+    if kind == "made":
+        return fact.output_unit, fact.output_quantity
+    if kind == "used":
+        return fact.input_unit, fact.input_quantity
+    return fact.scrap_unit or fact.output_unit, fact.scrap_quantity
+
+
+def metric_line(
+    facts: list[FloorFact],
+    kind: str,
+    start: date,
+    end: date,
+) -> tuple[str, list[tuple[date, Decimal]]] | None:
+    """Daily totals for the unit with the largest sum. Other units stay off this line."""
+
+    totals: dict[str, Decimal] = {}
+    for fact in facts:
+        unit, quantity = _fact_quantity(fact, kind)
+        _add(totals, unit, quantity)
+    unit = _dominant(totals)
+    if unit is None:
+        return None
+    points = {day: Decimal("0") for day in _days(start, end)}
+    for fact in facts:
+        got, quantity = _fact_quantity(fact, kind)
+        if got != unit or quantity is None or fact.entry_date not in points:
+            continue
+        points[fact.entry_date] += quantity
+    return unit, [(day, points[day]) for day in sorted(points)]
+
+
+def made_in_unit(facts: list[FloorFact], unit: str | None) -> Decimal:
+    if unit is None:
+        return Decimal("0")
+    total = Decimal("0")
+    for fact in facts:
+        if fact.output_unit == unit:
+            total += fact.output_quantity
+    return total
+
+
+def top_scrap_worker_id(facts: list[FloorFact]) -> str | None:
+    """Worker with the most scrap in the dominant scrap unit.
+
+    A shared line counts in full for each person on it.
+    """
+
+    unit = _dominant(department_rollup(facts).scrap)
+    if unit is None:
+        return None
+    scores: dict[str, Decimal] = {}
+    for fact in facts:
+        scrap_unit = fact.scrap_unit or fact.output_unit
+        if scrap_unit != unit or fact.scrap_quantity == 0:
+            continue
+        seen: set[str] = set()
+        for worker_id in fact.worker_ids:
+            if not worker_id or worker_id in seen:
+                continue
+            seen.add(worker_id)
+            scores[worker_id] = scores.get(worker_id, Decimal("0")) + fact.scrap_quantity
+    if not scores:
+        return None
+    return max(scores, key=lambda worker_id: (scores[worker_id], worker_id))
+
+
 def item_breakdown(facts: list[FloorFact], worker_id: str) -> list[dict]:
     rows: dict[tuple[str, str], dict] = {}
     for fact in facts:

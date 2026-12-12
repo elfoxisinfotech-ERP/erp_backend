@@ -5,7 +5,13 @@ from fastapi import APIRouter, Query, Response, status
 
 from app.api.db_dependency import PGSessionDep
 from app.api.dependencies import CurrentUserDep, FloorServiceDep
-from app.api.routes.floor.floor_schemas import FloorEntryRead, FloorEntryWrite, FloorSummary, WorkerTimeline
+from app.api.routes.floor.floor_schemas import (
+    FloorEntryRead,
+    FloorEntryWrite,
+    FloorSeries,
+    FloorSummary,
+    WorkerTimeline,
+)
 from app.api.routes.user.user_model import Role
 from app.api.schemas.pagination import PaginatedResponse, PaginationDep
 from app.api.security.permissions import EDIT_INVENTORY, VIEW_ASSIGNED_WORK, forbid, role_has
@@ -38,6 +44,18 @@ async def floor_summary(
 ) -> FloorSummary:
     _can_read(await _role(session, user))
     return await service.summary(date_from, date_to)
+
+
+@router.get("/series", response_model=FloorSeries)
+async def floor_series(
+    service: FloorServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> FloorSeries:
+    _can_read(await _role(session, user))
+    return await service.series(date_from, date_to)
 
 
 @router.get("/entries", response_model=PaginatedResponse[FloorEntryRead])

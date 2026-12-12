@@ -88,6 +88,35 @@ class FloorSummary(BaseModel):
     departments: list[DepartmentSummary]
 
 
+class SeriesPoint(BaseModel):
+    date: date
+    quantity: Decimal
+
+
+class MetricSeries(BaseModel):
+    unit: str
+    points: list[SeriesPoint]
+
+
+class DepartmentSeries(BaseModel):
+    operation_id: UUID
+    name: str
+    default_scrap_percent: Decimal
+    made: MetricSeries | None
+    used: MetricSeries | None
+    scrap: MetricSeries | None
+    previous_month_made: Decimal
+    top_scrap_worker: str | None
+
+
+class FloorSeries(BaseModel):
+    date_from: date
+    date_to: date
+    previous_from: date
+    previous_to: date
+    departments: list[DepartmentSeries]
+
+
 class HistorySpan(BaseModel):
     operation_id: UUID
     operation_name: str

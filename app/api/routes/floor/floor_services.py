@@ -15,28 +15,37 @@ from app.api.routes.floor.floor_aggregate import (
     department_average,
     department_rollup,
     item_breakdown,
+    made_in_unit,
+    metric_line,
     people_rollup,
+    previous_calendar_month,
+    top_scrap_worker_id,
     worker_rollup,
 )
 from app.api.routes.floor.floor_model import FloorEntry, FloorEntryWorker
 from app.api.routes.floor.floor_schemas import (
     DailyPoint,
+    DepartmentSeries,
     DepartmentSummary,
     EntryWorker,
     FeedItem,
     FloorEntryRead,
     FloorEntryWrite,
+    FloorSeries,
     FloorSummary,
     HistorySpan,
     ItemTotal,
+    MetricSeries,
     PersonTotal,
     ScrapRate,
+    SeriesPoint,
     UnitTotal,
     WorkerNow,
     WorkerTimeline,
 )
 from app.api.routes.operation.operation_model import Operation
 from app.api.routes.production.production_model import ProductionJob
+from app.api.routes.production.scrap_rule import department_percent
 from app.api.routes.user.user_model import User
 from app.api.schemas.pagination import PaginatedResponse, PaginationParams
 from app.db.repository import commit_or_conflict, get_or_404, to_page
@@ -137,6 +146,82 @@ class FloorService:
                 )
             )
         return FloorSummary(date_from=start, date_to=end, departments=departments)
+
+    async def series(self, date_from: date | None, date_to: date | None) -> FloorSeries:
+        start, end = _span(date_from, date_to)
+        previous_from, previous_to = previous_calendar_month(today_ist())
+        operations = await self._operations()
+        current = await self._entries_between(start, end)
+        earlier = await self._entries_between(previous_from, previous_to)
+        links = await self._links([row.id for row in current])
+        earlier_links = await self._links([row.id for row in earlier])
+        names = {row.id: row.name for row in await self.session.scalars(select(DepartmentWorker))}
+        current_by: dict[UUID, list[FloorFact]] = {row.id: [] for row in operations}
+        earlier_by: dict[UUID, list[FloorFact]] = {row.id: [] for row in operations}
+        for entry in current:
+            current_by.setdefault(entry.operation_id, []).append(self._fact(entry, links))
+        for entry in earlier:
+            earlier_by.setdefault(entry.operation_id, []).append(self._fact(entry, earlier_links))
+        departments = [
+            self._department_series(
+                operation,
+                current_by.get(operation.id, []),
+                earlier_by.get(operation.id, []),
+                start,
+                end,
+                names,
+            )
+            for operation in operations
+        ]
+        return FloorSeries(
+            date_from=start,
+            date_to=end,
+            previous_from=previous_from,
+            previous_to=previous_to,
+            departments=departments,
+        )
+
+    def _department_series(
+        self,
+        operation: Operation,
+        facts: list[FloorFact],
+        earlier: list[FloorFact],
+        start: date,
+        end: date,
+        names: dict[UUID, str],
+    ) -> DepartmentSeries:
+        made = self._metric(facts, "made", start, end)
+        worker_id = top_scrap_worker_id(facts)
+        worker_name = None
+        if worker_id is not None:
+            worker_name = names.get(UUID(worker_id), "Worker")
+        made_unit = made.unit if made is not None else None
+        return DepartmentSeries(
+            operation_id=operation.id,
+            name=operation.name,
+            default_scrap_percent=department_percent(None, operation.default_scrap_percent),
+            made=made,
+            used=self._metric(facts, "used", start, end),
+            scrap=self._metric(facts, "scrap", start, end),
+            previous_month_made=made_in_unit(earlier, made_unit),
+            top_scrap_worker=worker_name,
+        )
+
+    def _metric(
+        self,
+        facts: list[FloorFact],
+        kind: str,
+        start: date,
+        end: date,
+    ) -> MetricSeries | None:
+        line = metric_line(facts, kind, start, end)
+        if line is None:
+            return None
+        unit, points = line
+        return MetricSeries(
+            unit=unit,
+            points=[SeriesPoint(date=day, quantity=quantity) for day, quantity in points],
+        )
 
     async def list_entries(
         self,
