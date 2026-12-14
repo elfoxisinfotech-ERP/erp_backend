@@ -1,6 +1,7 @@
+from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.dependencies import CurrentUserDep, ProductServiceDep, PGSessionDep
 from app.api.routes.product.product_schemas import (
@@ -9,6 +10,7 @@ from app.api.routes.product.product_schemas import (
     MeasurementUnitCreate,
     MeasurementUnitRead,
     MeasurementUnitUpdate,
+    ProductActivityRead,
     ProductCategoryCreate,
     ProductCategoryRead,
     ProductCategoryUpdate,
@@ -26,9 +28,9 @@ from app.api.security.permissions import (
     EDIT_INVENTORY,
     VIEW_INVENTORY,
     can_see_prices,
+    forbid,
     role_has,
 )
-from app.api.security.permissions import forbid
 
 router = APIRouter(tags=["products"])
 
@@ -154,6 +156,20 @@ async def list_products(
     return await service.list_products(
         pagination, query=q, show_prices=can_see_prices(role_name), brief=brief
     )
+
+
+@router.get("/products/activity", response_model=list[ProductActivityRead])
+async def product_activity(
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+    date_from: date = Query(...),
+    date_to: date = Query(...),
+) -> list[ProductActivityRead]:
+    await _viewer(session, user)
+    if date_from > date_to:
+        raise HTTPException(status_code=400, detail="Start is after the end")
+    return await service.activity(date_from, date_to)
 
 
 @router.post(

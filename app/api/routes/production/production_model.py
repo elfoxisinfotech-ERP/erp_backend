@@ -134,6 +134,8 @@ class StageSend(Entity, table=True):
     sent_on: date = Field(sa_type=Date, nullable=False)
     good_quantity: Decimal = Field(default=Decimal("0"), sa_type=Numeric(14, 3), nullable=False)
     rejected_quantity: Decimal = Field(default=Decimal("0"), sa_type=Numeric(14, 3), nullable=False)
+    weight_kg: Decimal | None = Field(default=None, sa_type=Numeric(14, 3), nullable=True)
+    returned_weight_kg: Decimal | None = Field(default=None, sa_type=Numeric(14, 3), nullable=True)
 
 
 class ProductionJobInput(Entity, table=True):

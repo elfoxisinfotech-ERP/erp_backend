@@ -304,7 +304,7 @@ async def load(session) -> None:
                 product_id=goods["thali"].id,
                 operation_id=operations[name].id,
                 position=position,
-                allows_send_out=name == "polishing",
+                allows_send_out=name in {"polishing", "coloring"},
                 standard_scrap_percent=scrap_on.get(name),
             )
         )
@@ -330,7 +330,7 @@ async def load(session) -> None:
                 product_id=goods["jali"].id,
                 operation_id=operations[name].id,
                 position=position,
-                allows_send_out=name == "polishing",
+                allows_send_out=name in {"polishing", "coloring"},
             )
         )
     session.add(
@@ -534,7 +534,7 @@ async def add_jobs(session, operations, people, goods, materials, actor, lathe) 
                     started_at=stamp(date(2026, 12, 4 + min(position, 6)), 9) if stage_status != "pending" else None,
                     completed_at=stamp(date(2026, 12, 5 + min(position, 5)), 17) if stage_status == "done" else None,
                     good_quantity=Decimal(quantity) if stage_status == "done" else Decimal("0"),
-                    allows_send_out=name == "polishing",
+                    allows_send_out=name in {"polishing", "coloring"},
                     standard_scrap_percent=Decimal("6") if name == "shaping" else None,
                 )
             )

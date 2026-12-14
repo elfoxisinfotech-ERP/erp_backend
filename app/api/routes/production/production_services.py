@@ -1012,6 +1012,7 @@ class ProductionService:
                 job_id=job.id,
                 supplier_id=data.supplier_id,
                 quantity=qty(data.quantity),
+                weight_kg=qty(data.weight_kg),
                 sent_on=data.sent_on or datetime.now(ZoneInfo("Asia/Kolkata")).date(),
             )
         )
@@ -1035,6 +1036,7 @@ class ProductionService:
             raise HTTPException(status_code=400, detail="That is more than this send still has outside")
         send.good_quantity = qty(send.good_quantity) + good
         send.rejected_quantity = qty(send.rejected_quantity) + rejected
+        send.returned_weight_kg = qty(send.returned_weight_kg or 0) + qty(data.returned_weight_kg)
         self.session.add(send)
         if rejected > 0:
             operation = await get_or_404(self.session, Operation, stage.operation_id)
@@ -1119,6 +1121,8 @@ class ProductionService:
                     good_quantity=row.good_quantity,
                     rejected_quantity=row.rejected_quantity,
                     still_out=still,
+                    weight_kg=row.weight_kg,
+                    returned_weight_kg=row.returned_weight_kg,
                 )
             )
         return grouped

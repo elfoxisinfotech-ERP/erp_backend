@@ -549,24 +549,43 @@ SELECT
   ), '[]'::json) AS sales_places,
   coalesce((
     SELECT json_agg(json_build_object(
-      'name', name, 'on_hand', on_hand, 'price', price, 'profit_each', profit_each
+      'name', name, 'on_hand', on_hand, 'available', available,
+      'price', price, 'profit_each', profit_each
     ) ORDER BY ord)
     FROM (
       SELECT product_name AS name,
              quantity::text AS on_hand,
+             free_qty::text AS available,
              sale_price_without_gst::text AS price,
              (sale_price_without_gst - coalesce(last_purchase_price, 0))::text AS profit_each,
              row_number() OVER (
-               ORDER BY CASE WHEN quantity > 0 THEN 0 ELSE 1 END,
-                        sale_price_without_gst - coalesce(last_purchase_price, 0) DESC,
-                        sale_price_without_gst DESC,
-                        product_name
+               ORDER BY
+                 CASE WHEN :stock_sort = 'price' THEN sale_price_without_gst END DESC NULLS LAST,
+                 CASE WHEN :stock_sort = 'each'
+                   THEN sale_price_without_gst - coalesce(last_purchase_price, 0) END DESC NULLS LAST,
+                 CASE WHEN :stock_sort = 'qty' THEN free_qty END DESC NULLS LAST,
+                 product_name
              ) AS ord
-      FROM products
-      ORDER BY CASE WHEN quantity > 0 THEN 0 ELSE 1 END,
-               sale_price_without_gst - coalesce(last_purchase_price, 0) DESC,
-               sale_price_without_gst DESC,
-               product_name
+      FROM (
+        SELECT p.product_name,
+               p.quantity,
+               p.sale_price_without_gst,
+               p.last_purchase_price,
+               GREATEST(p.quantity - coalesce(h.held, 0), 0) AS free_qty
+        FROM products p
+        LEFT JOIN (
+          SELECT product_id, sum(quantity) AS held
+          FROM stock_reservations
+          WHERE status = 'held' AND product_id IS NOT NULL
+          GROUP BY product_id
+        ) h ON h.product_id = p.id
+      ) stock
+      ORDER BY
+        CASE WHEN :stock_sort = 'price' THEN sale_price_without_gst END DESC NULLS LAST,
+        CASE WHEN :stock_sort = 'each'
+          THEN sale_price_without_gst - coalesce(last_purchase_price, 0) END DESC NULLS LAST,
+        CASE WHEN :stock_sort = 'qty' THEN free_qty END DESC NULLS LAST,
+        product_name
       LIMIT 12
     ) ready
   ), '[]'::json) AS ready,
@@ -917,9 +936,17 @@ class ReportService:
             for row in rows
         ]
 
-    async def _tiles(self, period: str, show_money: bool) -> dict:
+    async def _tiles(self, period: str, show_money: bool, stock_sort: str = "qty") -> dict:
         start, end = _period_bounds(period)
-        params = {"start": start, "end": end, "start_date": start.date(), "end_date": end.date()}
+        if stock_sort not in {"qty", "price", "each"} or (not show_money and stock_sort != "qty"):
+            stock_sort = "qty"
+        params = {
+            "start": start,
+            "end": end,
+            "start_date": start.date(),
+            "end_date": end.date(),
+            "stock_sort": stock_sort,
+        }
         tile = (await self.session.execute(text(_TILES_SQL), params)).one()
         daily = tile
         product_rows = _rows(tile.products) or _rows(tile.fallback_products)
@@ -969,6 +996,7 @@ class ReportService:
                 ReadyPiece(
                     name=row["name"],
                     on_hand=row["on_hand"],
+                    available=row["available"],
                     price=row["price"] if show_money else None,
                     profit_each=row["profit_each"] if show_money else None,
                 )
@@ -992,7 +1020,7 @@ class ReportService:
             ),
         }
 
-    async def dashboard(self, actor: User, period: str = "today") -> DashboardRead:
+    async def dashboard(self, actor: User, period: str = "today", stock_sort: str = "qty") -> DashboardRead:
         row = (
             await self.session.execute(
                 text(
@@ -1078,7 +1106,7 @@ class ReportService:
                 pending_jobs=int(row.pending_jobs),
             )
         show_money = role_has(role_name, VIEW_FINANCIALS)
-        tiles = await self._tiles(period, show_money)
+        tiles = await self._tiles(period, show_money, stock_sort)
         return DashboardRead(
             role_name=role_name,
             sales=sales,

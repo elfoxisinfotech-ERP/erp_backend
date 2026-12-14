@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import func, or_, select
@@ -27,6 +28,7 @@ from app.api.routes.product.product_schemas import (
     ProductCategoryUpdate,
     ProductCreate,
     ReplaceRequest,
+    ProductActivityRead,
     ProductOption,
     ProductRead,
     ProductUpdate,
@@ -448,6 +450,59 @@ class ProductService:
             quantity_per_unit=row.quantity_per_unit,
             item_name=name,
         )
+
+    async def activity(self, start_day: date, end_day: date) -> list[ProductActivityRead]:
+        start = datetime(start_day.year, start_day.month, start_day.day, tzinfo=ZoneInfo("Asia/Kolkata"))
+        end = datetime(end_day.year, end_day.month, end_day.day, tzinfo=ZoneInfo("Asia/Kolkata")) + timedelta(days=1)
+        made_rows = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT product_id, coalesce(sum(quantity), 0) AS made_qty
+                    FROM inventory_movements
+                    WHERE source_type = 'production_job'
+                      AND reason = 'production_output'
+                      AND product_id IS NOT NULL
+                      AND created_at >= :start
+                      AND created_at < :end
+                    GROUP BY product_id
+                    """
+                ),
+                {"start": start, "end": end},
+            )
+        ).mappings().all()
+        sold_rows = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT l.product_id, c.name AS customer_name
+                    FROM sales_order_lines l
+                    JOIN sales_orders o ON o.id = l.sales_order_id
+                    JOIN customers c ON c.id = o.customer_id
+                    WHERE o.status IN ('delivered', 'dispatched')
+                      AND o.created_at >= :start
+                      AND o.created_at < :end
+                    ORDER BY c.name
+                    """
+                ),
+                {"start": start, "end": end},
+            )
+        ).mappings().all()
+        made = {row["product_id"]: Decimal(str(row["made_qty"] or 0)) for row in made_rows}
+        customers: dict[UUID, list[str]] = {}
+        for row in sold_rows:
+            names = customers.setdefault(row["product_id"], [])
+            if row["customer_name"] not in names:
+                names.append(row["customer_name"])
+        product_ids = list(dict.fromkeys([*made.keys(), *customers.keys()]))
+        return [
+            ProductActivityRead(
+                product_id=product_id,
+                made_qty=made.get(product_id, Decimal("0")),
+                customers=customers.get(product_id, []),
+            )
+            for product_id in product_ids
+        ]
 
     @staticmethod
     def _check_type(value: str) -> None:

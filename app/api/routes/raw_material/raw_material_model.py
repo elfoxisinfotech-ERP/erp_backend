@@ -12,6 +12,13 @@ class RawMaterialCategory(Entity, table=True):
     __tablename__ = "raw_material_categories"
 
     name: str = Field(max_length=150, unique=True, nullable=False, index=True)
+    parent_id: UUID | None = Field(
+        default=None,
+        foreign_key="raw_material_categories.id",
+        nullable=True,
+        index=True,
+        ondelete="SET NULL",
+    )
     expires_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True), nullable=True)
 
 
