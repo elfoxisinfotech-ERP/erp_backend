@@ -177,11 +177,14 @@ class SendRead(BaseModel):
     good_quantity: Decimal
     rejected_quantity: Decimal
     still_out: Decimal
+    weight_kg: Decimal | None = None
+    returned_weight_kg: Decimal | None = None
 
 
 class StageSendCreate(BaseModel):
     supplier_id: UUID
     quantity: Decimal = Field(gt=0)
+    weight_kg: Decimal = Field(gt=0)
     sent_on: date | None = None
 
 
@@ -189,6 +192,7 @@ class StageReturn(BaseModel):
     send_id: UUID
     good_quantity: Decimal = Field(default=Decimal("0"), ge=0)
     rejected_quantity: Decimal = Field(default=Decimal("0"), ge=0)
+    returned_weight_kg: Decimal = Field(ge=0)
 
 
 class VendorOption(BaseModel):

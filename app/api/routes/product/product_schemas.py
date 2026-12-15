@@ -188,3 +188,9 @@ class ProductOption(BaseModel):
     product_name: str
     sku_number: str
     product_type: str
+
+
+class ProductActivityRead(BaseModel):
+    product_id: UUID
+    made_qty: Decimal
+    customers: list[str] = []

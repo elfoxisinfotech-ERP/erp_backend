@@ -59,6 +59,7 @@ class SalesTile(BaseModel):
 class ReadyPiece(BaseModel):
     name: str
     on_hand: Decimal
+    available: Decimal = Decimal("0")
     price: Decimal | None = None
     profit_each: Decimal | None = None
 

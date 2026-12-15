@@ -44,8 +44,9 @@ async def dashboard(
     service: ReportServiceDep,
     user: CurrentUserDep,
     period: str = Query("today", pattern=r"^(today|yesterday|week|days7|month|days30|year)$"),
+    stock_sort: str = Query("qty", pattern=r"^(qty|price|each)$"),
 ) -> DashboardRead:
-    return await service.dashboard(user, period)
+    return await service.dashboard(user, period, stock_sort)
 
 
 @router.get("/reports/ca-export")

@@ -7,10 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 class RawMaterialCategoryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=150)
+    parent_id: UUID | None = None
 
 
 class RawMaterialCategoryUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
+    parent_id: UUID | None = None
 
 
 class RawMaterialCategoryRead(BaseModel):
@@ -18,7 +20,12 @@ class RawMaterialCategoryRead(BaseModel):
 
     id: UUID
     name: str
+    parent_id: UUID | None = None
     expires_at: datetime | None = None
+
+
+class BoughtPartCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
 
 
 class ReplaceRequest(BaseModel):
@@ -102,3 +109,42 @@ class RawMaterialOption(BaseModel):
     name: str
     kind: str
     stock_group: str = "core"
+
+
+class MaterialHoldRead(BaseModel):
+    quantity: Decimal
+    department: str
+    job_name: str
+    job_id: UUID | None = None
+
+
+class MaterialMoveRead(BaseModel):
+    at: datetime
+    quantity: Decimal
+    reason: str
+    who: str
+    note: str | None = None
+
+
+class MaterialBuyRead(BaseModel):
+    at: datetime
+    supplier: str
+    quantity: Decimal
+    amount: Decimal | None = None
+
+
+class MaterialMetricsRead(BaseModel):
+    id: UUID
+    name: str
+    on_hand: Decimal
+    available: Decimal
+    held: Decimal
+    minimum: Decimal
+    short_by: Decimal
+    in_use: bool
+    purchase_price: Decimal | None = None
+    stock_value: Decimal | None = None
+    spent: Decimal | None = None
+    holds: list[MaterialHoldRead]
+    moves: list[MaterialMoveRead]
+    purchases: list[MaterialBuyRead]
