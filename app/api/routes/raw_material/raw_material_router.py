@@ -4,6 +4,7 @@ from fastapi import APIRouter, status
 
 from app.api.db_dependency import PGSessionDep
 from app.api.dependencies import CurrentUserDep, RawMaterialServiceDep
+from app.api.routes.item_record.item_record_schemas import ItemRecordRead
 from app.api.routes.raw_material.raw_material_schemas import (
     BoughtPartCreate,
     RawMaterialCategoryCreate,
@@ -12,7 +13,6 @@ from app.api.routes.raw_material.raw_material_schemas import (
     RawMaterialCreate,
     ReplaceRequest,
     RawMaterialOption,
-    MaterialMetricsRead,
     RawMaterialRead,
     RawMaterialUpdate,
 )
@@ -126,13 +126,13 @@ async def create_bought_part(
     return await service.create_bought_part(data.name, show_prices=can_see_prices(role_name))
 
 
-@router.get("/{material_id}/metrics", response_model=MaterialMetricsRead)
+@router.get("/{material_id}/metrics", response_model=ItemRecordRead)
 async def material_metrics(
     material_id: UUID,
     service: RawMaterialServiceDep,
     session: PGSessionDep,
     user: CurrentUserDep,
-) -> MaterialMetricsRead:
+) -> ItemRecordRead:
     role_name = await _role(session, user, VIEW_INVENTORY)
     return await service.material_metrics(material_id, show_prices=can_see_prices(role_name))
 

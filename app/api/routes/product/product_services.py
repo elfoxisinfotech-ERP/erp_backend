@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import func, or_, select
 
 from app.api.routes.inventory.inventory_services import InventoryService
+from app.api.routes.item_record.item_record_schemas import ItemRecordRead
+from app.api.routes.item_record.item_record_services import product_record
 from app.api.routes.product.product_model import (
     MeasurementUnit,
     Product,
@@ -309,6 +311,9 @@ class ProductService:
         return await self._present(
             await get_or_404(self.session, Product, product_id), show_prices
         )
+
+    async def product_metrics(self, product_id: UUID, *, show_prices: bool) -> ItemRecordRead:
+        return await product_record(self.session, product_id, show_prices=show_prices)
 
     async def create_product(self, data: ProductCreate, *, show_prices: bool) -> ProductRead:
         self._check_type(data.product_type)

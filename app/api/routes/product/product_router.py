@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.dependencies import CurrentUserDep, ProductServiceDep, PGSessionDep
+from app.api.routes.item_record.item_record_schemas import ItemRecordRead
 from app.api.routes.product.product_schemas import (
     ComponentRead,
     ComponentWrite,
@@ -186,6 +187,17 @@ async def create_product(
 ) -> ProductRead:
     role_name = await _editor(session, user)
     return await service.create_product(data, show_prices=can_see_prices(role_name))
+
+
+@router.get("/products/{product_id}/metrics", response_model=ItemRecordRead)
+async def product_metrics(
+    product_id: UUID,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> ItemRecordRead:
+    role_name = await _viewer(session, user)
+    return await service.product_metrics(product_id, show_prices=can_see_prices(role_name))
 
 
 @router.get(
