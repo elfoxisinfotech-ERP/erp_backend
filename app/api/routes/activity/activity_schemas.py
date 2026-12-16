@@ -14,3 +14,4 @@ class ActivityRead(BaseModel):
     ref_type: str
     ref_id: UUID | None
     link: str | None
+    actor_user_id: UUID | None = None

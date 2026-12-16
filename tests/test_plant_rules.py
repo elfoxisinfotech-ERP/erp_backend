@@ -231,3 +231,33 @@ def test_blank_logged_scrap_uses_the_allowance_once() -> None:
 
 def test_finish_good_stops_at_zero() -> None:
     assert finish_good("10", "0", "50", "5") == Decimal("0.000")
+
+
+def test_person_ids_are_on_the_reads() -> None:
+    from datetime import timezone
+    from uuid import uuid4
+
+    from app.api.routes.activity.activity_schemas import ActivityRead
+    from app.api.routes.attendance.attendance_schemas import AttendanceRead
+
+    person = uuid4()
+    session = AttendanceRead(
+        id=uuid4(),
+        user_id=person,
+        person="Leela Pawar",
+        role_name="staff",
+        signed_in_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        signed_out_at=None,
+    )
+    event = ActivityRead(
+        id=uuid4(),
+        occurred_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        kind="sales",
+        summary="Sold a thali",
+        ref_type="sales_order",
+        ref_id=None,
+        link=None,
+        actor_user_id=person,
+    )
+    assert session.user_id == person
+    assert event.actor_user_id == person

@@ -288,6 +288,7 @@ async def present_activity(session: AsyncSession, rows: list[ActivityEvent], *, 
                 ref_type=row.ref_type,
                 ref_id=row.ref_id,
                 link=row.link,
+                actor_user_id=row.actor_user_id,
             )
         )
     return presented
