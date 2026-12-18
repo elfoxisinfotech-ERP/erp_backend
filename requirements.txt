@@ -20,3 +20,4 @@ python-multipart==0.0.32
 python-slugify==8.0.4
 tzdata
 reportlab==4.4.4
+weasyprint==63.1

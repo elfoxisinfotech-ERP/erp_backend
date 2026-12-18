@@ -28,6 +28,8 @@ def _skips_csrf(request: Request) -> bool:
         return True
     if path == "/health":
         return True
+    if path == "/api/webhooks/whatsapp":
+        return True
     return False
 
 

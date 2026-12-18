@@ -20,6 +20,7 @@ _PUBLIC_PATHS = {
     "/api/auth/forgot-password",
     "/api/auth/resend-reset",
     "/api/auth/reset-password",
+    "/api/webhooks/whatsapp",
 }
 
 

@@ -147,6 +147,41 @@ class EmailSettings(BaseSettings):
         return bool(self.SMTP_EMAIL and self.SMTP_PASSWORD)
 
 
+class WhatsAppSettings(BaseSettings):
+    WHATSAPP_PROVIDER: str = "meta_cloud"
+    META_WHATSAPP_PHONE_NUMBER_ID: str = ""
+    META_WHATSAPP_ACCESS_TOKEN: str = ""
+    META_WHATSAPP_TEMPLATE_INVOICE: str = ""
+    META_WHATSAPP_TEMPLATE_LANG: str = "en_US"
+    META_GRAPH_API_VERSION: str = "v23.0"
+    META_APP_SECRET: str = ""
+    META_WEBHOOK_VERIFY_TOKEN: str = ""
+
+    model_config = _base_config
+
+    @field_validator(
+        "WHATSAPP_PROVIDER",
+        "META_WHATSAPP_PHONE_NUMBER_ID",
+        "META_WHATSAPP_ACCESS_TOKEN",
+        "META_WHATSAPP_TEMPLATE_INVOICE",
+        "META_WHATSAPP_TEMPLATE_LANG",
+        "META_GRAPH_API_VERSION",
+        "META_APP_SECRET",
+        "META_WEBHOOK_VERIFY_TOKEN",
+    )
+    @classmethod
+    def strip_whatsapp_text(cls, value: str) -> str:
+        return value.strip()
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(
+            self.META_WHATSAPP_PHONE_NUMBER_ID
+            and self.META_WHATSAPP_ACCESS_TOKEN
+            and self.META_WHATSAPP_TEMPLATE_INVOICE
+        )
+
+
 class MediaSettings(BaseSettings):
     MEDIA_MAX_IMAGE_BYTES: int = 5_242_880
     MEDIA_MAX_DOCUMENT_BYTES: int = 10_485_760
@@ -173,4 +208,5 @@ db_settings = DatabaseSettings()  # type: ignore[call-arg]
 cors_settings = CorsSettings()  # type: ignore[call-arg]
 auth_settings = AuthSettings()  # type: ignore[call-arg]
 email_settings = EmailSettings()  # type: ignore[call-arg]
+whatsapp_settings = WhatsAppSettings()  # type: ignore[call-arg]
 media_settings = MediaSettings()  # type: ignore[call-arg]

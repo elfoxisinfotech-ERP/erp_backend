@@ -22,6 +22,7 @@ from app.api.routes.attachment.attachment_services import AttachmentService
 from app.api.routes.inventory.inventory_services import InventoryService
 from app.api.routes.machine.machine_services import MachineService
 from app.api.routes.invoice.invoice_services import InvoiceService
+from app.api.routes.ledger.ledger_services import LedgerService
 from app.api.routes.purchase_order.purchase_order_services import PurchaseFlowService
 from app.api.routes.report.report_services import ReportService
 from app.api.routes.sales.sales_services import SalesOrderService
@@ -127,6 +128,10 @@ def get_invoice_service(pg_session: PGSessionDep) -> InvoiceService:
     return InvoiceService(pg_session)
 
 
+def get_ledger_service(pg_session: PGSessionDep) -> LedgerService:
+    return LedgerService(pg_session)
+
+
 def get_settings_service(pg_session: PGSessionDep) -> SettingsService:
     return SettingsService(pg_session)
 
@@ -177,6 +182,7 @@ type SalesServiceDep = Annotated[SalesService, Depends(get_sales_service)]
 type SalesOrderServiceDep = Annotated[SalesOrderService, Depends(get_sales_order_service)]
 type InventoryServiceDep = Annotated[InventoryService, Depends(get_inventory_service)]
 type InvoiceServiceDep = Annotated[InvoiceService, Depends(get_invoice_service)]
+type LedgerServiceDep = Annotated[LedgerService, Depends(get_ledger_service)]
 type SettingsServiceDep = Annotated[SettingsService, Depends(get_settings_service)]
 type ReportServiceDep = Annotated[ReportService, Depends(get_report_service)]
 type PurchaseFlowServiceDep = Annotated[PurchaseFlowService, Depends(get_purchase_flow_service)]

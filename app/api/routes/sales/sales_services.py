@@ -96,6 +96,18 @@ class SalesOrderService:
                       (i.pdf_attachment_id IS NOT NULL) AS invoice_has_pdf,
                       i.total_amount AS invoice_total,
                       i.amount_paid AS invoice_amount_paid,
+                      (
+                        SELECT l.status FROM whatsapp_message_logs l
+                        WHERE l.invoice_id = i.id
+                        ORDER BY l.created_at DESC
+                        LIMIT 1
+                      ) AS last_whatsapp_status,
+                      (
+                        SELECT l.sent_at FROM whatsapp_message_logs l
+                        WHERE l.invoice_id = i.id
+                        ORDER BY l.created_at DESC
+                        LIMIT 1
+                      ) AS last_whatsapp_sent_at,
                       o.updated_at
                     FROM sales_orders o
                     LEFT JOIN customers c ON c.id = o.customer_id
@@ -142,6 +154,8 @@ class SalesOrderService:
                     invoice_has_pdf=bool(row["invoice_has_pdf"]),
                     invoice_total=row["invoice_total"] if show_prices else None,
                     invoice_amount_paid=row["invoice_amount_paid"] if show_prices else None,
+                    last_whatsapp_status=row["last_whatsapp_status"],
+                    last_whatsapp_sent_at=row["last_whatsapp_sent_at"],
                     updated_at=row["updated_at"],
                 )
             )
@@ -559,6 +573,15 @@ class SalesOrderService:
             )
         )
         invoice = await self.session.scalar(select(Invoice).where(Invoice.sales_order_id == order.id))
+        from app.api.routes.invoice.whatsapp_model import WhatsAppMessageLog
+
+        whatsapp_log = None
+        if invoice is not None:
+            whatsapp_log = await self.session.scalar(
+                select(WhatsAppMessageLog)
+                .where(WhatsAppMessageLog.invoice_id == invoice.id)
+                .order_by(WhatsAppMessageLog.created_at.desc())
+            )
         rendered = []
         for line in lines:
             product = await self.session.get(Product, line.product_id)
@@ -600,6 +623,8 @@ class SalesOrderService:
             invoice_has_pdf=bool(invoice and invoice.pdf_attachment_id),
             invoice_total=invoice.total_amount if invoice and show_prices else None,
             invoice_amount_paid=invoice.amount_paid if invoice and show_prices else None,
+            last_whatsapp_status=whatsapp_log.status if whatsapp_log else None,
+            last_whatsapp_sent_at=whatsapp_log.sent_at if whatsapp_log else None,
             updated_at=order.updated_at,
         )
         return (await self._with_flags([built]))[0]

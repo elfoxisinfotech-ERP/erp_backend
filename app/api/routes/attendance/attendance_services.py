@@ -88,6 +88,7 @@ async def month_attendance(session: AsyncSession, year: int, month: int) -> list
     return [
         AttendanceRead(
             id=row.id,
+            user_id=row.user_id,
             person=row.person,
             role_name=row.role_name,
             signed_in_at=row.signed_in_at,

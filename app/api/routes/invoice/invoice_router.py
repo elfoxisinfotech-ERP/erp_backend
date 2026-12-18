@@ -7,6 +7,12 @@ from app.api.db_dependency import PGSessionDep
 from app.api.dependencies import AttachmentServiceDep, CurrentUserDep, InvoiceServiceDep
 from app.api.routes.invoice.invoice_model import Payment
 from app.api.routes.invoice.invoice_schemas import InvoiceRead, PaymentCreate
+from app.api.routes.invoice.whatsapp_send import (
+    WhatsAppInvoiceSend,
+    WhatsAppPreview,
+    WhatsAppSendBody,
+    WhatsAppSendRead,
+)
 from app.api.routes.user.user_model import Role
 from app.api.security.permissions import MANAGE_SALES, VIEW_FINANCIALS, forbid, role_has
 
@@ -53,6 +59,28 @@ async def download_invoice_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/{invoice_id}/whatsapp", response_model=WhatsAppPreview)
+async def preview_invoice_whatsapp(
+    invoice_id: UUID,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> WhatsAppPreview:
+    await _sales(session, user)
+    return await WhatsAppInvoiceSend(session).preview(invoice_id)
+
+
+@router.post("/{invoice_id}/whatsapp", response_model=WhatsAppSendRead)
+async def send_invoice_whatsapp(
+    invoice_id: UUID,
+    body: WhatsAppSendBody,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+    attachments: AttachmentServiceDep,
+) -> WhatsAppSendRead:
+    await _sales(session, user)
+    return await WhatsAppInvoiceSend(session).send(invoice_id, body, user, attachments)
 
 
 @router.post("/{invoice_id}/payments", response_model=InvoiceRead, status_code=status.HTTP_201_CREATED)

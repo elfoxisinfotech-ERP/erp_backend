@@ -20,6 +20,8 @@ from app.api.routes.supplier.supplier_router import router as supplier_router
 from app.api.routes.attachment.attachment_router import router as attachment_router
 from app.api.routes.inventory.inventory_router import router as inventory_router
 from app.api.routes.invoice.invoice_router import router as invoice_router
+from app.api.routes.ledger.ledger_router import router as ledger_router
+from app.api.routes.invoice.whatsapp_router import router as whatsapp_router
 from app.api.routes.machine.machine_router import router as machine_router
 from app.api.routes.notification.notification_router import router as notification_router
 from app.api.routes.report.report_router import router as report_router
@@ -44,6 +46,8 @@ main_router.include_router(customer_router)
 main_router.include_router(sales_router)
 main_router.include_router(inventory_router)
 main_router.include_router(invoice_router)
+main_router.include_router(ledger_router)
+main_router.include_router(whatsapp_router)
 main_router.include_router(notification_router)
 main_router.include_router(attachment_router)
 main_router.include_router(settings_router)

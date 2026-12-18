@@ -39,6 +39,18 @@ class Invoice(Entity, table=True):
         nullable=True,
         ondelete="SET NULL",
     )
+    document_kind: str = Field(default="TAX_INVOICE", max_length=32, nullable=False)
+    eway_bill_no: str | None = Field(default=None, max_length=32, nullable=True)
+    transporter_name: str | None = Field(default=None, max_length=120, nullable=True)
+    packing_charge: Decimal = Field(default=Decimal("0"), sa_type=Numeric(12, 2), nullable=False)
+    reverse_charge: bool = Field(default=False, nullable=False)
+    show_balance: bool = Field(default=False, nullable=False)
+    previous_balance_snapshot: Decimal | None = Field(default=None, sa_type=Numeric(12, 2), nullable=True)
+    current_balance_snapshot: Decimal | None = Field(default=None, sa_type=Numeric(12, 2), nullable=True)
+    irn: str | None = Field(default=None, max_length=128, nullable=True)
+    payment_terms: str = Field(default="", max_length=80, nullable=False)
+    reference_text: str = Field(default="", max_length=80, nullable=False)
+    buyer_order_no: str = Field(default="", max_length=40, nullable=False)
 
 
 class InvoiceLine(Entity, table=True):
@@ -59,6 +71,10 @@ class InvoiceLine(Entity, table=True):
     cgst_amount: Decimal = Field(default=Decimal("0"), sa_type=Numeric(12, 2), nullable=False)
     sgst_amount: Decimal = Field(default=Decimal("0"), sa_type=Numeric(12, 2), nullable=False)
     igst_amount: Decimal = Field(default=Decimal("0"), sa_type=Numeric(12, 2), nullable=False)
+    discount_percent: Decimal = Field(default=Decimal("0"), sa_type=Numeric(5, 2), nullable=False)
+    box_count: int | None = Field(default=None, nullable=True)
+    qty_per_box: str | None = Field(default=None, max_length=20, nullable=True)
+    bundle_note: str | None = Field(default=None, max_length=80, nullable=True)
 
 
 class Payment(Entity, table=True):

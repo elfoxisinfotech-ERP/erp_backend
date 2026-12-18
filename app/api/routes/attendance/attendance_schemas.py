@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 class AttendanceRead(BaseModel):
     id: UUID
+    user_id: UUID | None = None
     person: str
     role_name: str
     signed_in_at: datetime
