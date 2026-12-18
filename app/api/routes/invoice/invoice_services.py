@@ -12,7 +12,8 @@ from app.api.routes.attachment.attachment_services import AttachmentService
 from app.api.routes.customer.customer_model import Customer
 from app.api.routes.invoice.gst import financial_year, money, qty, split_gst
 from app.api.routes.invoice.invoice_model import Invoice, InvoiceLine, InvoiceSequence, Payment
-from app.api.routes.invoice.invoice_pdf import SELLER_NAME, Bill, BillLine, render_invoice_pdf
+from app.api.routes.invoice.invoice_html import NON_TAX_KINDS, TAX_KIND
+from app.api.routes.invoice.invoice_pdf import Bill, BillLine, render_invoice_pdf
 from app.api.routes.invoice.invoice_schemas import (
     InvoiceDraft,
     InvoiceDraftLine,
@@ -192,7 +193,7 @@ class InvoiceService:
                     unit=line.custom_unit or (unit.abbreviation or unit.name if unit else "Nos"),
                     mrp=line.unit_price if line.unit_price > 0 else product.sale_price_without_gst,
                     catalog_price=product.sale_price_without_gst,
-                    gst_percent=Decimal(product.gst_percent if line.gst else 0),
+                    gst_percent=Decimal(0 if not order.gst_billing else (product.gst_percent if line.gst else 0)),
                 )
             )
         return InvoiceDraft(
@@ -203,7 +204,7 @@ class InvoiceService:
             customer_phone=customer.phone_number,
             delivery_charge=money(order.delivery_charge),
             same_state=_same_state(company.state, customer.state),
-            seller_name=SELLER_NAME,
+            seller_name=company.company_name,
             seller_gstin=company.gstin,
             lines=drafted,
             has_pdf=bool(invoice and invoice.pdf_attachment_id),
@@ -222,6 +223,9 @@ class InvoiceService:
         by_id = {line.id: line for line in lines}
         if {item.line_id for item in data.lines} != set(by_id):
             raise HTTPException(status_code=400, detail="Set the MRP and GST for every line on the order")
+        if not order.gst_billing and any(money(item.gst_percent) > 0 for item in data.lines):
+            raise HTTPException(status_code=400, detail="A non-GST order cannot carry GST on this bill.")
+        kind = TAX_KIND if order.gst_billing else (data.document_kind if data.document_kind in NON_TAX_KINDS else "BILL_OF_SUPPLY")
         invoice = await self.session.scalar(select(Invoice).where(Invoice.sales_order_id == order.id))
         same_state = _same_state(company.state, customer.state)
         if invoice is None:
@@ -249,7 +253,8 @@ class InvoiceService:
             unit = await self.session.get(MeasurementUnit, product.measurement_unit_id)
             rate = money(item.mrp)
             line_taxable = money(line.quantity * rate)
-            line_cgst, line_sgst, line_igst = split_gst(item.gst_percent, line_taxable, same_state=same_state)
+            gst_rate = money(0 if kind != TAX_KIND else item.gst_percent)
+            line_cgst, line_sgst, line_igst = split_gst(gst_rate, line_taxable, same_state=same_state)
             line.unit_price = rate
             self.session.add(line)
             self.session.add(
@@ -260,11 +265,15 @@ class InvoiceService:
                     hsn_code=product.hsn_code,
                     quantity=qty(line.quantity),
                     unit_price=rate,
-                    gst_rate=money(item.gst_percent),
+                    gst_rate=gst_rate,
                     taxable_amount=line_taxable,
                     cgst_amount=line_cgst,
                     sgst_amount=line_sgst,
                     igst_amount=line_igst,
+                    discount_percent=money(item.discount_percent),
+                    box_count=item.box_count,
+                    qty_per_box=(item.qty_per_box or "").strip() or None,
+                    bundle_note=(item.bundle_note or "").strip() or None,
                 )
             )
             taxable = money(taxable + line_taxable)
@@ -276,16 +285,34 @@ class InvoiceService:
                     description=product.product_name,
                     quantity=line.quantity,
                     rate=rate,
-                    unit=unit.name if unit else "Nos",
-                    gst_percent=money(item.gst_percent),
+                    unit=(unit.abbreviation or unit.name) if unit else "Nos",
+                    gst_percent=gst_rate,
                     amount=line_taxable,
+                    hsn=product.hsn_code or "",
+                    discount_percent=money(item.discount_percent),
+                    box_count=item.box_count,
+                    qty_per_box=item.qty_per_box or "",
+                    bundle_note=item.bundle_note or "",
+                    per=(unit.abbreviation or unit.name) if unit else "Nos",
                 )
             )
         invoice.taxable_amount = taxable
         invoice.cgst_amount = cgst
         invoice.sgst_amount = sgst
         invoice.igst_amount = igst
-        invoice.total_amount = money(taxable + cgst + sgst + igst + invoice.delivery_charge)
+        invoice.packing_charge = money(data.packing_charge)
+        invoice.document_kind = kind
+        invoice.eway_bill_no = data.eway_bill_no.strip() or None
+        invoice.transporter_name = data.transporter_name.strip() or None
+        invoice.reverse_charge = data.reverse_charge if kind == TAX_KIND else False
+        invoice.show_balance = data.show_balance
+        invoice.irn = data.irn.strip() or None
+        invoice.payment_terms = data.payment_terms.strip()
+        invoice.reference_text = data.reference_text.strip()
+        invoice.buyer_order_no = data.buyer_order_no.strip()
+        invoice.total_amount = money(
+            taxable + cgst + sgst + igst + invoice.delivery_charge + invoice.packing_charge
+        )
         if invoice.amount_paid <= 0:
             invoice.status = "unpaid"
         elif invoice.amount_paid < invoice.total_amount:
@@ -296,6 +323,8 @@ class InvoiceService:
         await self.session.flush()
         previous = await self._outstanding(customer.id, exclude=invoice.id)
         current = money(previous + invoice.total_amount - invoice.amount_paid)
+        invoice.previous_balance_snapshot = previous
+        invoice.current_balance_snapshot = current
         payload = render_invoice_pdf(
             Bill(
                 number=invoice.number,
@@ -320,6 +349,30 @@ class InvoiceService:
                 seller_gstin=company.gstin,
                 seller_address=company.address,
                 seller_state=company.state,
+                document_kind=kind,
+                copies=1 if kind != TAX_KIND and data.copies == 1 else 2,
+                include_triplicate=bool(company.invoice_triplicate) and kind == TAX_KIND,
+                seller_name=company.company_name,
+                seller_phone=company.phone,
+                seller_email=company.email,
+                seller_state_code=company.state_code,
+                short_code=company.short_code,
+                eway_bill_no=invoice.eway_bill_no or "",
+                payment_terms=invoice.payment_terms,
+                reference=invoice.reference_text,
+                buyer_order_no=invoice.buyer_order_no,
+                transporter_name=invoice.transporter_name or "",
+                terms_of_delivery=invoice.transporter_name or "",
+                bank_name=company.bank_name,
+                bank_account=company.bank_account,
+                bank_branch_ifsc=company.bank_branch_ifsc,
+                jurisdiction=company.jurisdiction_state or company.state,
+                reverse_charge=invoice.reverse_charge if kind == TAX_KIND else None,
+                irn=invoice.irn or "",
+                show_balance=invoice.show_balance,
+                show_bank=kind == TAX_KIND or company.show_bank_on_nontax,
+                packing_charge=invoice.packing_charge,
+                logo_src=company.logo_url,
             )
         )
         completed_at = order.updated_at if order.status in {"delivered", "dispatched"} else None

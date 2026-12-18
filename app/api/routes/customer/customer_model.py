@@ -1,4 +1,6 @@
-from sqlalchemy import Text
+from datetime import datetime
+
+from sqlalchemy import DateTime, Text
 from sqlmodel import Field
 
 from app.db.base import Entity
@@ -19,3 +21,7 @@ class Customer(Entity, table=True):
     email: str = Field(max_length=255, nullable=False, index=True)
     whatsapp_number: str | None = Field(default=None, max_length=20, nullable=True)
     is_whatsapp_different: bool = Field(default=False, nullable=False)
+    whatsapp_opt_in: bool = Field(default=True, nullable=False)
+    whatsapp_opt_in_at: datetime | None = Field(
+        default=None, sa_type=DateTime(timezone=True), nullable=True
+    )

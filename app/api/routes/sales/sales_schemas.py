@@ -104,6 +104,8 @@ class SalesOrderRead(BaseModel):
     invoice_has_pdf: bool = False
     invoice_total: Decimal | None = None
     invoice_amount_paid: Decimal | None = None
+    last_whatsapp_status: str | None = None
+    last_whatsapp_sent_at: datetime | None = None
     updated_at: datetime | None = None
     job_due_at: datetime | None = None
     blocked_material: bool = False

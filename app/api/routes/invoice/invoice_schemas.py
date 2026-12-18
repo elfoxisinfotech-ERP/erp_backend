@@ -9,10 +9,25 @@ class InvoiceLinePrice(BaseModel):
     line_id: UUID
     mrp: Decimal = Field(ge=0)
     gst_percent: Decimal = Field(ge=0, le=100)
+    discount_percent: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    box_count: int | None = Field(default=None, ge=0)
+    qty_per_box: str | None = None
+    bundle_note: str | None = None
 
 
 class InvoiceIssue(BaseModel):
     lines: list[InvoiceLinePrice] = Field(min_length=1)
+    document_kind: str = ""
+    eway_bill_no: str = ""
+    transporter_name: str = ""
+    packing_charge: Decimal = Field(default=Decimal("0"), ge=0)
+    reverse_charge: bool = False
+    show_balance: bool = False
+    payment_terms: str = ""
+    reference_text: str = ""
+    buyer_order_no: str = ""
+    irn: str = ""
+    copies: int = Field(default=2, ge=1, le=2)
 
 
 class InvoiceDraftLine(BaseModel):
