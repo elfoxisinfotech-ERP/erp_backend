@@ -71,3 +71,4 @@ class RawMaterial(Entity, table=True):
         ondelete="SET NULL",
     )
     is_remnant: bool = Field(default=False, nullable=False)
+    item_class: str = Field(default="RAW_MATERIAL", max_length=16, nullable=False, index=True)

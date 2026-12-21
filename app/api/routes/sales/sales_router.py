@@ -22,7 +22,8 @@ from app.api.routes.sales.sales_schemas import (
     SalesReceipt,
 )
 from app.api.routes.user.user_model import Role
-from app.api.security.permissions import MANAGE_SALES, can_see_prices, forbid, role_has
+from app.api.dependencies import assert_tab_permission
+from app.api.security.permissions import can_see_prices
 from app.api.schemas.pagination import PaginatedResponse, PaginationDep
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -30,13 +31,23 @@ router = APIRouter(prefix="/sales", tags=["sales"])
 
 @router.get("/", response_model=PaginatedResponse[SaleRead])
 async def list_sales(
-    service: SalesServiceDep, pagination: PaginationDep
+    service: SalesServiceDep,
+    pagination: PaginationDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PaginatedResponse[SaleRead]:
+    await _sales_role(session, user, "view")
     return await service.list_sales(pagination)
 
 
 @router.post("/", response_model=SaleRead, status_code=status.HTTP_201_CREATED)
-async def create_sale(data: SaleCreate, service: SalesServiceDep) -> SaleRead:
+async def create_sale(
+    data: SaleCreate,
+    service: SalesServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> SaleRead:
+    await _sales_role(session, user)
     return await service.create_sale(data)
 
 
@@ -44,7 +55,7 @@ async def create_sale(data: SaleCreate, service: SalesServiceDep) -> SaleRead:
 async def list_orders(
     service: SalesOrderServiceDep, session: PGSessionDep, user: CurrentUserDep
 ) -> list[SalesOrderRead]:
-    name = await _sales_role(session, user)
+    name = await _sales_role(session, user, "view")
     return await service.list_orders(show_prices=can_see_prices(name))
 
 
@@ -74,7 +85,7 @@ async def get_order(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> SalesOrderRead:
-    name = await _sales_role(session, user)
+    name = await _sales_role(session, user, "view")
     return await service.get_order(order_id, show_prices=can_see_prices(name))
 
 
@@ -134,7 +145,7 @@ async def invoice_draft(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> InvoiceDraft:
-    await _sales_role(session, user)
+    await _sales_role(session, user, "view")
     return await service.draft_for_order(order_id)
 
 
@@ -152,25 +163,38 @@ async def issue_invoice(
 
 
 @router.get("/{sale_id}", response_model=SaleRead)
-async def get_sale(sale_id: UUID, service: SalesServiceDep) -> SaleRead:
+async def get_sale(
+    sale_id: UUID,
+    service: SalesServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> SaleRead:
+    await _sales_role(session, user, "view")
     return await service.get_sale(sale_id)
 
 
 @router.patch("/{sale_id}", response_model=SaleRead)
 async def update_sale(
-    sale_id: UUID, data: SaleUpdate, service: SalesServiceDep
+    sale_id: UUID,
+    data: SaleUpdate,
+    service: SalesServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> SaleRead:
+    await _sales_role(session, user)
     return await service.update_sale(sale_id, data)
 
 
 @router.delete("/{sale_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_sale(sale_id: UUID, service: SalesServiceDep) -> None:
+async def delete_sale(
+    sale_id: UUID,
+    service: SalesServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> None:
+    await _sales_role(session, user)
     await service.delete_sale(sale_id)
 
 
-async def _sales_role(session: PGSessionDep, user: CurrentUserDep) -> str:
-    role = await session.get(Role, user.role_id)
-    name = role.role_name if role else ""
-    if not role_has(name, MANAGE_SALES):
-        forbid()
-    return name
+async def _sales_role(session: PGSessionDep, user: CurrentUserDep, mode: str = "edit") -> str:
+    return await assert_tab_permission(session, user, "sales", "view" if mode == "view" else "edit")

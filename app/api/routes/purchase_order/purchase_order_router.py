@@ -3,7 +3,13 @@ from uuid import UUID
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import AttachmentServiceDep, CurrentUserDep, PurchaseFlowServiceDep, PurchaseOrderServiceDep
+from app.api.dependencies import (
+    AttachmentServiceDep,
+    CurrentUserDep,
+    PurchaseFlowServiceDep,
+    PurchaseOrderServiceDep,
+    assert_tab_permission,
+)
 from app.api.routes.user.user_model import Role
 from app.api.routes.invoice.invoice_schemas import PaymentCreate
 from app.api.routes.purchase_order.purchase_order_model import PurchasePayment
@@ -36,8 +42,12 @@ router = APIRouter(tags=["purchase orders"])
     response_model=PaginatedResponse[PurchaseOrderRawMaterialRead],
 )
 async def list_material_orders(
-    service: PurchaseOrderServiceDep, pagination: PaginationDep
+    service: PurchaseOrderServiceDep,
+    pagination: PaginationDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PaginatedResponse[PurchaseOrderRawMaterialRead]:
+    await _purchase_role(session, user)
     return await service.list_material_orders(pagination)
 
 
@@ -47,8 +57,12 @@ async def list_material_orders(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_material_order(
-    data: PurchaseOrderRawMaterialCreate, service: PurchaseOrderServiceDep
+    data: PurchaseOrderRawMaterialCreate,
+    service: PurchaseOrderServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PurchaseOrderRawMaterialRead:
+    await _purchase_role(session, user, "edit")
     return await service.create_material_order(data)
 
 
@@ -57,8 +71,12 @@ async def create_material_order(
     response_model=PurchaseOrderRawMaterialRead,
 )
 async def get_material_order(
-    order_id: UUID, service: PurchaseOrderServiceDep
+    order_id: UUID,
+    service: PurchaseOrderServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PurchaseOrderRawMaterialRead:
+    await _purchase_role(session, user)
     return await service.get_material_order(order_id)
 
 
@@ -70,7 +88,10 @@ async def update_material_order(
     order_id: UUID,
     data: PurchaseOrderRawMaterialUpdate,
     service: PurchaseOrderServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PurchaseOrderRawMaterialRead:
+    await _purchase_role(session, user, "edit")
     return await service.update_material_order(order_id, data)
 
 
@@ -78,7 +99,13 @@ async def update_material_order(
     "/purchase-orders/raw-materials/{order_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_material_order(order_id: UUID, service: PurchaseOrderServiceDep) -> None:
+async def delete_material_order(
+    order_id: UUID,
+    service: PurchaseOrderServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> None:
+    await _purchase_role(session, user, "edit")
     await service.delete_material_order(order_id)
 
 
@@ -87,8 +114,12 @@ async def delete_material_order(order_id: UUID, service: PurchaseOrderServiceDep
     response_model=PaginatedResponse[PurchaseOrderProductRead],
 )
 async def list_product_orders(
-    service: PurchaseOrderServiceDep, pagination: PaginationDep
+    service: PurchaseOrderServiceDep,
+    pagination: PaginationDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PaginatedResponse[PurchaseOrderProductRead]:
+    await _purchase_role(session, user)
     return await service.list_product_orders(pagination)
 
 
@@ -98,8 +129,12 @@ async def list_product_orders(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_product_order(
-    data: PurchaseOrderProductCreate, service: PurchaseOrderServiceDep
+    data: PurchaseOrderProductCreate,
+    service: PurchaseOrderServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PurchaseOrderProductRead:
+    await _purchase_role(session, user, "edit")
     return await service.create_product_order(data)
 
 
@@ -108,8 +143,12 @@ async def create_product_order(
     response_model=PurchaseOrderProductRead,
 )
 async def get_product_order(
-    order_id: UUID, service: PurchaseOrderServiceDep
+    order_id: UUID,
+    service: PurchaseOrderServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PurchaseOrderProductRead:
+    await _purchase_role(session, user)
     return await service.get_product_order(order_id)
 
 
@@ -121,7 +160,10 @@ async def update_product_order(
     order_id: UUID,
     data: PurchaseOrderProductUpdate,
     service: PurchaseOrderServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PurchaseOrderProductRead:
+    await _purchase_role(session, user, "edit")
     return await service.update_product_order(order_id, data)
 
 
@@ -129,16 +171,18 @@ async def update_product_order(
     "/purchase-orders/products/{order_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_product_order(order_id: UUID, service: PurchaseOrderServiceDep) -> None:
+async def delete_product_order(
+    order_id: UUID,
+    service: PurchaseOrderServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> None:
+    await _purchase_role(session, user, "edit")
     await service.delete_product_order(order_id)
 
 
-async def _purchase_role(session: PGSessionDep, user: CurrentUserDep) -> str:
-    role = await session.get(Role, user.role_id)
-    name = role.role_name if role else ""
-    if not (role_has(name, MANAGE_PURCHASING) or role_has(name, VIEW_ASSIGNED_WORK)):
-        forbid()
-    return name
+async def _purchase_role(session: PGSessionDep, user: CurrentUserDep, mode: str = "view") -> str:
+    return await assert_tab_permission(session, user, "purchases", "edit" if mode == "edit" else "view")
 
 
 @router.get("/purchase-orders")
@@ -155,8 +199,7 @@ async def list_purchase_requests(
     service: PurchaseFlowServiceDep, session: PGSessionDep, user: CurrentUserDep
 ) -> list[dict]:
     name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await assert_tab_permission(session, user, "purchases", "edit")
     return await service.list_requests()
 
 
@@ -168,7 +211,7 @@ async def add_purchase_attachment(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    await _purchase_role(session, user)
+    await _purchase_role(session, user, "edit")
     return await service.add_attachment(order_id, data)
 
 
@@ -180,9 +223,7 @@ async def remove_purchase_attachment(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await _purchase_role(session, user, "edit")
     return await service.remove_attachment(order_id, link_id)
 
 
@@ -193,9 +234,7 @@ async def create_purchase_order(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await _purchase_role(session, user, "edit")
     return await service.create_order(data, user)
 
 
@@ -207,9 +246,7 @@ async def update_purchase_order(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await _purchase_role(session, user, "edit")
     return await service.update_order(order_id, data, user)
 
 
@@ -220,9 +257,7 @@ async def account_purchase_materials(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await _purchase_role(session, user, "edit")
     return await service.account_materials(order_id, user)
 
 
@@ -233,9 +268,7 @@ async def restore_purchase_order(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await _purchase_role(session, user, "edit")
     return await service.restore_order(order_id, user)
 
 
@@ -247,9 +280,8 @@ async def add_purchase_payment(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, APPROVE_JOBS):
-        forbid()
+    await _purchase_role(session, user)
+    await assert_tab_permission(session, user, "accountant", "edit")
     return await service.add_payment(order_id, data, user)
 
 
@@ -279,9 +311,7 @@ async def inspect_purchase_receipt(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await _purchase_role(session, user, "edit")
     return await service.inspect_receipt(order_id, data, user)
 
 
@@ -293,9 +323,7 @@ async def mark_purchase_arrived(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await _purchase_role(session, user, "edit")
     return await service.mark_arrived(order_id, data)
 
 
@@ -307,7 +335,5 @@ async def verify_purchase_order(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> dict:
-    name = await _purchase_role(session, user)
-    if not role_has(name, MANAGE_PURCHASING):
-        forbid()
+    await _purchase_role(session, user, "edit")
     return await service.verify(order_id, user, data.get("plate_mismatch_note"))

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Query
 from app.api.db_dependency import PGSessionDep
 from app.api.dependencies import CurrentUserDep, TradingServiceDep
 from app.api.routes.trading.trading_services import role_name_for
-from app.api.security.permissions import VIEW_INVENTORY, forbid, role_has
+from app.api.dependencies import assert_any_tab_view
 
 router = APIRouter(prefix="/trading", tags=["trading"])
 
@@ -13,8 +13,7 @@ async def trading_items(
     service: TradingServiceDep, session: PGSessionDep, user: CurrentUserDep
 ) -> list[dict]:
     name = await role_name_for(session, user)
-    if not role_has(name, VIEW_INVENTORY):
-        forbid()
+    await assert_any_tab_view(session, user, ("products", "materials"))
     return await service.items(name)
 
 
@@ -26,6 +25,5 @@ async def trading_summary(
     period: str = Query(default="month"),
 ) -> dict:
     name = await role_name_for(session, user)
-    if not role_has(name, VIEW_INVENTORY):
-        forbid()
+    await assert_any_tab_view(session, user, ("products", "materials"))
     return await service.summary(name, period)

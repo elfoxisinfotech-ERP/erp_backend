@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from fastapi.responses import Response
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import AttachmentServiceDep, CurrentUserDep, InvoiceServiceDep
+from app.api.dependencies import AttachmentServiceDep, CurrentUserDep, InvoiceServiceDep, assert_tab_permission
 from app.api.routes.invoice.invoice_model import Payment
 from app.api.routes.invoice.invoice_schemas import InvoiceRead, PaymentCreate
 from app.api.routes.invoice.whatsapp_send import (
@@ -19,10 +19,8 @@ from app.api.security.permissions import MANAGE_SALES, VIEW_FINANCIALS, forbid, 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
 
-async def _sales(session: PGSessionDep, user: CurrentUserDep) -> None:
-    role = await session.get(Role, user.role_id)
-    if not role_has(role.role_name if role else None, MANAGE_SALES):
-        forbid()
+async def _sales(session: PGSessionDep, user: CurrentUserDep, mode: str = "view") -> None:
+    await assert_tab_permission(session, user, "sales", "edit" if mode == "edit" else "view")
 
 
 @router.get("", response_model=list[InvoiceRead])
@@ -79,7 +77,7 @@ async def send_invoice_whatsapp(
     user: CurrentUserDep,
     attachments: AttachmentServiceDep,
 ) -> WhatsAppSendRead:
-    await _sales(session, user)
+    await _sales(session, user, "edit")
     return await WhatsAppInvoiceSend(session).send(invoice_id, body, user, attachments)
 
 
@@ -91,7 +89,7 @@ async def add_payment(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> InvoiceRead:
-    await _sales(session, user)
+    await _sales(session, user, "edit")
     return await service.add_payment(invoice_id, data, user)
 
 

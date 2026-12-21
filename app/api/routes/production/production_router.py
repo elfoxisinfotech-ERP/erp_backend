@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, status
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import CurrentUserDep, ProductionServiceDep
+from app.api.dependencies import CurrentUserDep, ProductionServiceDep, assert_any_tab_view, assert_tab_permission
 from app.api.routes.production.production_schemas import (
     JobApprove,
     JobCancel,
@@ -40,6 +40,15 @@ async def _role(session: PGSessionDep, user: CurrentUserDep) -> str:
     return role.role_name if role else ""
 
 
+async def _floor_write(session: PGSessionDep, user: CurrentUserDep) -> None:
+    from app.api.security.permissions import effective_tab_permissions, tab_allows
+
+    name = await _role(session, user)
+    permissions = effective_tab_permissions(user.tab_permissions, name)
+    if not (tab_allows(permissions, "production", "edit") or tab_allows(permissions, "staff", "edit")):
+        forbid()
+
+
 @router.get("/", response_model=PaginatedResponse[ProductionJobRead])
 async def list_jobs(
     service: ProductionServiceDep,
@@ -47,9 +56,7 @@ async def list_jobs(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> PaginatedResponse[ProductionJobRead]:
-    name = await _role(session, user)
-    if not (role_has(name, VIEW_ASSIGNED_WORK) or role_has(name, EDIT_INVENTORY) or role_has(name, APPROVE_JOBS)):
-        forbid()
+    await assert_any_tab_view(session, user, ("production", "staff", "accountant"))
     return await service.list_jobs(pagination, user)
 
 
@@ -59,9 +66,7 @@ async def list_vendors(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> list[VendorOption]:
-    name = await _role(session, user)
-    if not (role_has(name, VIEW_ASSIGNED_WORK) or role_has(name, EDIT_INVENTORY)):
-        forbid()
+    await assert_any_tab_view(session, user, ("production", "staff"))
     return await service.list_vendors()
 
 
@@ -72,9 +77,7 @@ async def create_job(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
-    name = await _role(session, user)
-    if not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await assert_tab_permission(session, user, "production", "edit")
     return await service.create_job(data, user)
 
 
@@ -89,6 +92,7 @@ async def update_job(
     name = await _role(session, user)
     if name != "super_admin":
         forbid()
+    await assert_tab_permission(session, user, "production", "edit")
     return await service.update_job(job_id, data, user)
 
 
@@ -99,9 +103,7 @@ async def get_job(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
-    name = await _role(session, user)
-    if not (role_has(name, VIEW_ASSIGNED_WORK) or role_has(name, EDIT_INVENTORY)):
-        forbid()
+    await assert_any_tab_view(session, user, ("production", "staff", "accountant"))
     return await service.get_job(job_id, user)
 
 
@@ -113,8 +115,7 @@ async def start_job(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not (role_has(name, EDIT_INVENTORY) or role_has(name, VIEW_ASSIGNED_WORK)):
-        forbid()
+    await _floor_write(session, user)
     return await service.start_job(job_id, user)
 
 
@@ -128,8 +129,7 @@ async def start_stage(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not (role_has(name, EDIT_INVENTORY) or role_has(name, VIEW_ASSIGNED_WORK)):
-        forbid()
+    await _floor_write(session, user)
     return await service.start_stage(job_id, stage_id, data, user)
 
 
@@ -143,8 +143,7 @@ async def complete_stage(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK) and not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await _floor_write(session, user)
     return await service.complete_stage(job_id, stage_id, data, user)
 
 
@@ -158,8 +157,7 @@ async def send_stage(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK) and not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await _floor_write(session, user)
     return await service.send_out(job_id, stage_id, data, user)
 
 
@@ -173,8 +171,7 @@ async def return_stage(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK) and not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await _floor_write(session, user)
     return await service.come_back(job_id, stage_id, data, user)
 
 
@@ -188,8 +185,7 @@ async def scrap_stage(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK) and not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await _floor_write(session, user)
     return await service.record_scrap(job_id, stage_id, data, user)
 
 
@@ -203,8 +199,7 @@ async def problem_stage(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK) and not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await _floor_write(session, user)
     return await service.set_problem(job_id, stage_id, data, user)
 
 
@@ -217,8 +212,7 @@ async def clear_stage_problem(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK) and not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await _floor_write(session, user)
     return await service.clear_problem(job_id, stage_id, user)
 
 
@@ -231,8 +225,7 @@ async def revert_stage(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not (role_has(name, VIEW_ASSIGNED_WORK) or role_has(name, EDIT_INVENTORY) or role_has(name, APPROVE_JOBS)):
-        forbid()
+    await assert_any_tab_view(session, user, ("production", "staff", "accountant"))
     return await service.revert_stage(job_id, data, user)
 
 
@@ -245,8 +238,7 @@ async def update_requirements(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not role_has(name, APPROVE_JOBS):
-        forbid()
+    await assert_tab_permission(session, user, "accountant", "edit")
     return await service.update_requirements(job_id, data, user)
 
 
@@ -259,8 +251,7 @@ async def log_variance(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not (role_has(name, VIEW_ASSIGNED_WORK) or role_has(name, EDIT_INVENTORY) or role_has(name, APPROVE_JOBS)):
-        forbid()
+    await assert_any_tab_view(session, user, ("production", "staff", "accountant"))
     return await service.log_variance(job_id, data, user)
 
 
@@ -273,8 +264,7 @@ async def approve_job(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not role_has(name, APPROVE_JOBS):
-        forbid()
+    await assert_tab_permission(session, user, "accountant", "edit")
     return await service.approve(job_id, data, user)
 
 
@@ -287,6 +277,5 @@ async def cancel_job(
     user: CurrentUserDep,
 ) -> ProductionJobDetail:
     name = await _role(session, user)
-    if not (role_has(name, APPROVE_JOBS) or role_has(name, EDIT_INVENTORY)):
-        forbid()
+    await assert_any_tab_view(session, user, ("production", "accountant"))
     return await service.cancel(job_id, data, user)

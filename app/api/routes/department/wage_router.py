@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Query
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import CurrentUserDep
+from app.api.dependencies import CurrentUserDep, assert_tab_permission
 from app.api.routes.department.wage_schemas import AdvanceWrite, DayMark, WageMonth, WageOwed
 from app.api.routes.department.wage_services import WageService
 from app.api.routes.user.user_model import Role
@@ -29,6 +29,7 @@ async def wage_month(
     year: int = Query(ge=2000, le=2100),
     month: int = Query(ge=1, le=12),
 ) -> WageMonth:
+    await assert_tab_permission(session, user, "departments", "view")
     if not _sees_wages(await _role(session, user)):
         forbid()
     return await WageService(session).month(year, month)
@@ -40,6 +41,7 @@ async def mark_floor_day(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> WageMonth:
+    await assert_tab_permission(session, user, "departments", "edit")
     if not _sees_wages(await _role(session, user)):
         forbid()
     return await WageService(session).mark_day(data)
@@ -51,6 +53,7 @@ async def set_already_given(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> WageMonth:
+    await assert_tab_permission(session, user, "departments", "edit")
     if not _sees_wages(await _role(session, user)):
         forbid()
     return await WageService(session).set_advance(data)
@@ -58,6 +61,7 @@ async def set_already_given(
 
 @router.get("/reports/wages", response_model=WageOwed)
 async def wage_owed_this_month(session: PGSessionDep, user: CurrentUserDep) -> WageOwed:
+    await assert_tab_permission(session, user, "reports", "view")
     name = await _role(session, user)
     if not role_has(name, VIEW_REPORTS) or not _sees_wages(name):
         forbid()

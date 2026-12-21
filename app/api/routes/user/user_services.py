@@ -16,7 +16,12 @@ from app.api.routes.auth.rate_limit import (
     record_attempt,
 )
 from app.api.routes.user.user_model import MANAGED_BY_ADMIN, SYSTEM_ROLES, Role, User
-from app.api.security.permissions import can_manage_role
+from app.api.security.permissions import (
+    access_notice_from_maps,
+    can_manage_role,
+    effective_tab_permissions,
+    validate_tab_permissions,
+)
 from app.api.routes.activity.activity_services import record_activity
 from app.api.routes.user.user_schemas import (
     PasswordChangeRequest,
@@ -147,6 +152,20 @@ class UserService:
         if row.id != actor.id:
             await self._guard_can_manage(actor, row.role_id)
         changes = data.model_dump(exclude_unset=True)
+        if "tab_permissions" in changes:
+            if row.id != actor.id:
+                await self._guard_can_manage(actor, row.role_id)
+            elif (await get_or_404(self.session, Role, actor.role_id)).role_name != "super_admin":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You cannot change your own tab access",
+                )
+            changes["tab_permissions"] = validate_tab_permissions(changes["tab_permissions"])
+            target_role = await get_or_404(self.session, Role, changes.get("role_id") or row.role_id)
+            if target_role.role_name == "super_admin":
+                stored = dict(changes["tab_permissions"] or {})
+                stored["users"] = {"view": True, "edit": True}
+                changes["tab_permissions"] = stored
         if "role_id" in changes and changes["role_id"] is not None:
             await self._guard_super_admin_assignment(actor, changes["role_id"])
             await self._guard_single_super_admin(changes["role_id"], current=row)
@@ -164,11 +183,36 @@ class UserService:
         if "password" in changes and changes["password"] is not None:
             changes["password"] = hash_password(changes["password"])
         await self._apply_identity_rules(row, actor, changes)
+        access_changed = "tab_permissions" in changes or "role_id" in changes
+        before_map = None
+        if access_changed:
+            before_role = await get_or_404(self.session, Role, row.role_id)
+            before_map = effective_tab_permissions(row.tab_permissions, before_role.role_name)
         for key, value in changes.items():
             setattr(row, key, value)
+        if access_changed:
+            after_role = await get_or_404(self.session, Role, row.role_id)
+            after_map = effective_tab_permissions(row.tab_permissions, after_role.role_name)
+            notice = access_notice_from_maps(before_map, after_map)
+            if notice is not None:
+                row.access_notice = notice
         self.session.add(row)
         await commit_or_conflict(self.session)
         await self.session.refresh(row)
+        from app.api.dependencies import forget_user_cache
+
+        forget_user_cache(row.id)
+        return await self._read(row)
+
+    async def ack_access_notice(self, user: User) -> UserRead:
+        row = await get_or_404(self.session, User, user.id)
+        row.access_notice = None
+        self.session.add(row)
+        await commit_or_conflict(self.session)
+        await self.session.refresh(row)
+        from app.api.dependencies import forget_user_cache
+
+        forget_user_cache(row.id)
         return await self._read(row)
 
     async def delete_user(self, user_id: UUID, actor: User) -> None:
@@ -261,8 +305,14 @@ class UserService:
 
     async def _read(self, user: User) -> UserRead:
         role = await self.session.get(Role, user.role_id)
+        role_name = role.role_name if role else None
         return UserRead.model_validate(user).model_copy(
-            update={"role_name": role.role_name if role else None}
+            update={
+                "role_name": role_name,
+                "tab_permissions": user.tab_permissions,
+                "effective_tab_permissions": effective_tab_permissions(user.tab_permissions, role_name),
+                "access_notice": user.access_notice,
+            }
         )
 
     async def _apply_identity_rules(self, row: User, actor: User, changes: dict) -> None:

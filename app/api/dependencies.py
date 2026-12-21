@@ -6,6 +6,13 @@ from fastapi import Depends, HTTPException, Request, status
 
 from app.api.db_dependency import GarageClientDep, PGSessionDep
 from app.api.routes.user.user_model import Role, User
+from app.api.security.permissions import (
+    TabMode,
+    any_tab_view,
+    effective_tab_permissions,
+    forbid,
+    tab_allows,
+)
 from app.api.routes.auth.auth_services import AuthService
 from app.api.routes.customer.customer_services import CustomerService
 from app.api.routes.department.department_services import DepartmentService
@@ -54,6 +61,51 @@ async def get_current_user(request: Request, session: PGSessionDep) -> User:
 
 
 _user_cache: dict[UUID, tuple[float, dict]] = {}
+
+
+def forget_user_cache(user_id: UUID) -> None:
+    _user_cache.pop(user_id, None)
+
+
+async def role_name_of(session: PGSessionDep, user: User) -> str:
+    role = await session.get(Role, user.role_id)
+    return role.role_name if role else ""
+
+
+async def assert_tab_permission(
+    session: PGSessionDep,
+    user: User,
+    tab_key: str,
+    mode: TabMode = "view",
+) -> str:
+    name = await role_name_of(session, user)
+    permissions = effective_tab_permissions(user.tab_permissions, name)
+    if not tab_allows(permissions, tab_key, mode):
+        forbid("You do not have access to this tab")
+    return name
+
+
+async def assert_any_tab_view(
+    session: PGSessionDep,
+    user: User,
+    tab_keys: tuple[str, ...],
+) -> str:
+    name = await role_name_of(session, user)
+    permissions = effective_tab_permissions(user.tab_permissions, name)
+    if not any_tab_view(permissions, tab_keys):
+        forbid("You do not have access to this tab")
+    return name
+
+
+def require_tab_permission(tab_key: str, mode: TabMode = "view"):
+    async def _dependency(
+        session: PGSessionDep,
+        user: Annotated[User, Depends(get_current_user)],
+    ) -> User:
+        await assert_tab_permission(session, user, tab_key, mode)
+        return user
+
+    return _dependency
 
 
 async def require_admin(

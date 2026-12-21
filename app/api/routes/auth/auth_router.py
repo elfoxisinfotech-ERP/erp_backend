@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from app.api.dependencies import AdminUserDep, AuthServiceDep
+from app.api.db_dependency import PGSessionDep
+from app.api.dependencies import AuthServiceDep, CurrentUserDep, assert_tab_permission
 from app.api.routes.auth.auth_schemas import (
     ForgotPasswordRequest,
     InviteCreate,
@@ -29,8 +30,10 @@ def _apply_session(response: Response, issued) -> None:
 async def create_invite(
     data: InviteCreate,
     service: AuthServiceDep,
-    actor: AdminUserDep,
+    session: PGSessionDep,
+    actor: CurrentUserDep,
 ) -> MessageResponse:
+    await assert_tab_permission(session, actor, "users", "edit")
     return await service.create_invite(data, actor)
 
 

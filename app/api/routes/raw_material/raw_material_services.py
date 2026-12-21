@@ -3,11 +3,11 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import func, select
 
-from app.api.routes.inventory.inventory_services import InventoryService
+from app.api.routes.inventory.inventory_services import InventoryService, qty
 from app.api.routes.item_record.item_record_schemas import ItemRecordRead
 from app.api.routes.item_record.item_record_services import material_record
 from app.api.routes.product.product_model import MeasurementUnit
@@ -21,6 +21,10 @@ from app.api.routes.raw_material.raw_material_schemas import (
     RawMaterialOption,
     RawMaterialRead,
     RawMaterialUpdate,
+    MaterialLedgerEntry,
+    MaterialLedgerItem,
+    MaterialLedgerLocation,
+    MaterialLedgerRead,
 )
 from app.api.routes.supplier.supplier_model import RawMaterialSupplier, Supplier
 from app.api.schemas.pagination import PaginatedResponse, PaginationParams
@@ -37,6 +41,7 @@ from app.db.repository import (
 
 _KINDS = {"sheet", "polish", "color", "other"}
 _GROUPS = {"core", "other"}
+_ITEM_CLASSES = {"RAW_MATERIAL", "PART", "OTHER"}
 _SHEET_FAMILIES = {"pharma", "pl"}
 _OTHER_FAMILIES = {"circle", "bought parts"}
 _FAMILIES = _SHEET_FAMILIES | _OTHER_FAMILIES
@@ -122,9 +127,14 @@ class RawMaterialService:
         show_prices: bool,
         brief: bool = False,
         remnants: bool = False,
+        item_class: str | None = None,
     ) -> PaginatedResponse[RawMaterialRead]:
         statement = select(RawMaterial)
         count = select(func.count()).select_from(RawMaterial)
+        if item_class:
+            self._item_class(item_class)
+            statement = statement.where(RawMaterial.item_class == item_class)
+            count = count.where(RawMaterial.item_class == item_class)
         if remnants:
             statement = statement.where(RawMaterial.is_remnant.is_(True))
             count = count.where(RawMaterial.is_remnant.is_(True))
@@ -160,6 +170,79 @@ class RawMaterialService:
     async def material_metrics(self, material_id: UUID, *, show_prices: bool) -> ItemRecordRead:
         return await material_record(self.session, material_id, show_prices=show_prices)
 
+    async def material_ledger(
+        self,
+        material_id: UUID,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> MaterialLedgerRead:
+        row = await get_or_404(self.session, RawMaterial, material_id)
+        snapshot = await InventoryService(self.session).material_snapshot(row)
+        unit = await self.session.get(MeasurementUnit, row.measurement_unit_id)
+        category = await self.session.get(RawMaterialCategory, row.category_id) if row.category_id else None
+        locations = [
+            MaterialLedgerLocation(location_name="Plant", quantity=qty(snapshot["on_hand"])),
+        ]
+        hold_rows = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT coalesce(o.name, 'Unassigned') AS location_name,
+                           coalesce(sum(r.quantity), 0) AS quantity
+                    FROM stock_reservations r
+                    LEFT JOIN production_job_inputs i
+                      ON r.source_type = 'production_job_input' AND i.id = r.source_id
+                    LEFT JOIN production_jobs j ON j.id = i.job_id
+                    LEFT JOIN operations o ON o.id = j.current_operation_id
+                    WHERE r.status = 'held' AND r.raw_material_id = :item_id
+                    GROUP BY coalesce(o.name, 'Unassigned')
+                    ORDER BY 1
+                    """
+                ),
+                {"item_id": material_id},
+            )
+        ).mappings().all()
+        for hold in hold_rows:
+            locations.append(
+                MaterialLedgerLocation(location_name=hold["location_name"], quantity=qty(hold["quantity"]))
+            )
+        total_entries = int(
+            await self.session.scalar(
+                text("SELECT count(*) FROM inventory_movements WHERE raw_material_id = :item_id"),
+                {"item_id": material_id},
+            )
+            or 0
+        )
+        move_rows = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT created_at, quantity, reason, source_type, source_id, note
+                    FROM inventory_movements
+                    WHERE raw_material_id = :item_id
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT :limit OFFSET :offset
+                    """
+                ),
+                {"item_id": material_id, "limit": limit, "offset": offset},
+            )
+        ).mappings().all()
+        entries = [_ledger_entry(move) for move in move_rows]
+        return MaterialLedgerRead(
+            item=MaterialLedgerItem(
+                id=row.id,
+                name=row.name,
+                item_class=row.item_class,
+                category=category.name if category else "—",
+                unit=unit.name if unit else "—",
+            ),
+            total_stock=qty(snapshot["on_hand"]),
+            stock_by_location=locations,
+            entries=entries,
+            total_entries=total_entries,
+        )
+
     async def create_bought_part(self, name: str, *, show_prices: bool) -> RawMaterialRead:
         category = await self._named_category("Bought parts")
         unit = await self._piece_unit()
@@ -171,6 +254,7 @@ class RawMaterialService:
                 category_id=category.id,
                 kind="other",
                 stock_group="other",
+                item_class="PART",
             ),
             show_prices=show_prices,
         )
@@ -180,7 +264,9 @@ class RawMaterialService:
         family = await self._family(data.category_id)
         if data.supplier_id is not None:
             await self._assert_material_supplier(data.supplier_id)
-        row = RawMaterial.model_validate(data.model_dump())
+        payload = data.model_dump()
+        payload["item_class"] = self._resolved_class(payload.get("item_class"), family)
+        row = RawMaterial.model_validate(payload)
         row.kind = _kind_for(family, data.kind)
         row.thickness = _blank(row.thickness)
         row.grade = _blank(row.grade)
@@ -205,6 +291,8 @@ class RawMaterialService:
         row = await get_or_404(self.session, RawMaterial, material_id)
         if data.stock_group is not None:
             self._group(data.stock_group)
+        if data.item_class is not None:
+            self._item_class(data.item_class)
         changes = data.model_dump(exclude_unset=True)
         category_id = changes.get("category_id", row.category_id)
         if category_id is not None:
@@ -367,6 +455,16 @@ class RawMaterialService:
         if value not in _GROUPS:
             raise HTTPException(status_code=400, detail="Stock group must be core or other")
 
+    @staticmethod
+    def _item_class(value: str) -> None:
+        if value not in _ITEM_CLASSES:
+            raise HTTPException(status_code=400, detail="item_class must be RAW_MATERIAL, PART, or OTHER")
+
+    def _resolved_class(self, value: str | None, family: str) -> str:
+        chosen = value or ("PART" if family == "bought parts" else "RAW_MATERIAL")
+        self._item_class(chosen)
+        return chosen
+
 
 def _kind_for(family: str, requested: str) -> str:
     if family in _SHEET_FAMILIES:
@@ -385,4 +483,38 @@ def _blank(value: str | None) -> str | None:
         return None
     cleaned = value.strip()
     return cleaned or None
+
+
+def _ledger_entry(row: dict) -> MaterialLedgerEntry:
+    amount = qty(row["quantity"])
+    source_type = _entry_label(row["reason"], row["source_type"])
+    reference_id = row["source_id"]
+    return MaterialLedgerEntry(
+        date=row["created_at"],
+        source_type=source_type,
+        reference_no=str(reference_id) if reference_id else (row["reason"] or "—"),
+        reference_id=reference_id,
+        location_name="Plant",
+        qty_in=amount if amount > 0 else Decimal("0"),
+        qty_out=-amount if amount < 0 else Decimal("0"),
+        notes=row["note"],
+    )
+
+
+def _entry_label(reason: str | None, source_type: str | None) -> str:
+    reason = reason or ""
+    source_type = source_type or ""
+    if reason == "purchase_receive" or source_type == "purchase_order":
+        return "Purchase"
+    if reason in {"adjustment", "sample_in", "sample_out"} or source_type == "adjustment":
+        return "Adjustment"
+    if source_type in {"sales_order", "sale"} or reason in {"sale", "dispatch"}:
+        return "Dispatch"
+    if source_type in {"production_job", "production_job_input", "floor"} or reason in {
+        "consume",
+        "sheet_use",
+        "produce",
+    }:
+        return "Production"
+    return reason or source_type or "Movement"
 
