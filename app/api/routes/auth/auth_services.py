@@ -34,6 +34,7 @@ from app.api.routes.user.user_model import Role, User
 from app.api.routes.user.user_schemas import UserRead
 from app.api.schemas.common import MessageResponse
 from app.api.security.cookies import hash_ip, hash_token, new_secret
+from app.api.security.permissions import effective_tab_permissions, validate_tab_permissions
 from app.config import auth_settings
 from app.db.repository import commit_or_conflict, get_or_404
 from app.utility.email import EmailSendError, send_email
@@ -92,7 +93,15 @@ def _access_token(user_id: UUID) -> str:
 async def _user_read(session: AsyncSession, user: User) -> UserRead:
     role = await session.get(Role, user.role_id)
     payload = UserRead.model_validate(user)
-    return payload.model_copy(update={"role_name": role.role_name if role else None})
+    role_name = role.role_name if role else None
+    return payload.model_copy(
+        update={
+            "role_name": role_name,
+            "tab_permissions": user.tab_permissions,
+            "effective_tab_permissions": effective_tab_permissions(user.tab_permissions, role_name),
+            "access_notice": user.access_notice,
+        }
+    )
 
 
 async def revoke_refresh_tokens(session: AsyncSession, user_id: UUID) -> None:
@@ -131,6 +140,7 @@ class AuthService:
                 detail="Only one super admin is allowed",
             )
         email = data.email.strip().lower()
+        tab_permissions = validate_tab_permissions(data.tab_permissions)
         existing = await self.session.scalar(select(User).where(User.email == email))
         if existing is not None:
             raise HTTPException(
@@ -146,6 +156,7 @@ class AuthService:
             token_hash=hash_token(raw_token),
             expiry_date=_utcnow() + timedelta(days=auth_settings.INVITE_EXPIRE_DAYS),
             invited_by_user_id=actor.id,
+            tab_permissions=tab_permissions,
         )
         self.session.add(invite)
         await self.session.flush()
@@ -208,6 +219,7 @@ class AuthService:
             email=invite.email,
             password=hash_password(data.password),
             role_id=invite.role_id,
+            tab_permissions=invite.tab_permissions,
         )
         invite.accepted_at = _utcnow()
         self.session.add(user)

@@ -3,7 +3,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from app.api.dependencies import CurrentUserDep, ProductServiceDep, PGSessionDep
+from app.api.dependencies import (
+    CurrentUserDep,
+    ProductServiceDep,
+    PGSessionDep,
+    assert_any_tab_view,
+    assert_tab_permission,
+)
 from app.api.routes.item_record.item_record_schemas import ItemRecordRead
 from app.api.routes.product.product_schemas import (
     ComponentRead,
@@ -42,23 +48,31 @@ async def _role_name(session: PGSessionDep, user: CurrentUserDep) -> str:
 
 
 async def _viewer(session: PGSessionDep, user: CurrentUserDep) -> str:
-    name = await _role_name(session, user)
-    if not role_has(name, VIEW_INVENTORY):
-        forbid()
-    return name
+    return await assert_any_tab_view(session, user, ("products", "production", "sales", "purchases"))
 
 
 async def _editor(session: PGSessionDep, user: CurrentUserDep) -> str:
+    return await assert_tab_permission(session, user, "products", "edit")
+
+
+async def _editor_or_materials(session: PGSessionDep, user: CurrentUserDep) -> None:
+    from app.api.security.permissions import effective_tab_permissions, tab_allows
+
     name = await _role_name(session, user)
-    if not role_has(name, EDIT_INVENTORY):
-        forbid()
-    return name
+    permissions = effective_tab_permissions(user.tab_permissions, name)
+    if tab_allows(permissions, "products", "edit") or tab_allows(permissions, "materials", "edit"):
+        return
+    forbid()
 
 
 @router.get("/measurement-units", response_model=PaginatedResponse[MeasurementUnitRead])
 async def list_units(
-    service: ProductServiceDep, pagination: PaginationDep
+    service: ProductServiceDep,
+    pagination: PaginationDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PaginatedResponse[MeasurementUnitRead]:
+    await assert_any_tab_view(session, user, ("products", "materials", "purchases", "production", "sales"))
     return await service.list_units(pagination)
 
 
@@ -68,34 +82,58 @@ async def list_units(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_unit(
-    data: MeasurementUnitCreate, service: ProductServiceDep
+    data: MeasurementUnitCreate,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> MeasurementUnitRead:
+    await _editor_or_materials(session, user)
     return await service.create_unit(data)
 
 
 @router.patch("/measurement-units/{unit_id}", response_model=MeasurementUnitRead)
 async def update_unit(
-    unit_id: UUID, data: MeasurementUnitUpdate, service: ProductServiceDep
+    unit_id: UUID,
+    data: MeasurementUnitUpdate,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> MeasurementUnitRead:
+    await _editor_or_materials(session, user)
     return await service.update_unit(unit_id, data)
 
 
 @router.delete("/measurement-units/{unit_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_unit(unit_id: UUID, service: ProductServiceDep) -> None:
+async def delete_unit(
+    unit_id: UUID,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> None:
+    await _editor_or_materials(session, user)
     await service.delete_unit(unit_id)
 
 
 @router.post("/measurement-units/{unit_id}/replace", response_model=MeasurementUnitRead)
 async def replace_unit(
-    unit_id: UUID, data: ReplaceRequest, service: ProductServiceDep
+    unit_id: UUID,
+    data: ReplaceRequest,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> MeasurementUnitRead:
+    await _editor_or_materials(session, user)
     return await service.replace_unit(unit_id, data)
 
 
 @router.get("/product-categories", response_model=PaginatedResponse[ProductCategoryRead])
 async def list_categories(
-    service: ProductServiceDep, pagination: PaginationDep
+    service: ProductServiceDep,
+    pagination: PaginationDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PaginatedResponse[ProductCategoryRead]:
+    await _viewer(session, user)
     return await service.list_categories(pagination)
 
 
@@ -105,27 +143,47 @@ async def list_categories(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_category(
-    data: ProductCategoryCreate, service: ProductServiceDep
+    data: ProductCategoryCreate,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> ProductCategoryRead:
+    await _editor(session, user)
     return await service.create_category(data)
 
 
 @router.patch("/product-categories/{category_id}", response_model=ProductCategoryRead)
 async def update_category(
-    category_id: UUID, data: ProductCategoryUpdate, service: ProductServiceDep
+    category_id: UUID,
+    data: ProductCategoryUpdate,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> ProductCategoryRead:
+    await _editor(session, user)
     return await service.update_category(category_id, data)
 
 
 @router.delete("/product-categories/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_category(category_id: UUID, service: ProductServiceDep) -> None:
+async def delete_category(
+    category_id: UUID,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> None:
+    await _editor(session, user)
     await service.delete_category(category_id)
 
 
 @router.post("/product-categories/{category_id}/replace", response_model=ProductCategoryRead)
 async def replace_category(
-    category_id: UUID, data: ReplaceRequest, service: ProductServiceDep
+    category_id: UUID,
+    data: ReplaceRequest,
+    service: ProductServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> ProductCategoryRead:
+    await _editor(session, user)
     return await service.replace_category(category_id, data)
 
 
@@ -153,7 +211,7 @@ async def list_products(
     q: str | None = None,
     brief: bool = False,
 ) -> PaginatedResponse[ProductRead]:
-    role_name = await _viewer(session, user)
+    role_name = await assert_tab_permission(session, user, "products", "view")
     return await service.list_products(
         pagination, query=q, show_prices=can_see_prices(role_name), brief=brief
     )

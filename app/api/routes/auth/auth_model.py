@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import DateTime, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field
 
 from app.db.base import Entity
@@ -38,6 +39,7 @@ class UserInvite(Entity, table=True):
         sa_type=DateTime(timezone=True),
         nullable=True,
     )
+    tab_permissions: dict | None = Field(default=None, sa_type=JSONB, nullable=True)
 
 
 class RefreshToken(Entity, table=True):

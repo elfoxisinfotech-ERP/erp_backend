@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, status
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import CurrentUserDep, DepartmentServiceDep
+from app.api.dependencies import CurrentUserDep, DepartmentServiceDep, assert_any_tab_view, assert_tab_permission
 from app.api.routes.department.department_schemas import (
     AssignedDepartment,
     DepartmentRead,
@@ -42,9 +42,7 @@ async def list_departments(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> list[DepartmentRead]:
-    name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK):
-        forbid()
+    name = await assert_any_tab_view(session, user, ("departments", "production", "staff"))
     return await service.overview(
         date_from, date_to, reveal=role_has(name, EDIT_INVENTORY), wages=_sees_wages(name)
     )
@@ -56,9 +54,7 @@ async def assigned_departments(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> list[AssignedDepartment]:
-    name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK):
-        forbid()
+    await assert_any_tab_view(session, user, ("departments", "production", "staff"))
     return await service.assigned(user.id)
 
 
@@ -69,9 +65,7 @@ async def list_workers(
     user: CurrentUserDep,
     include_inactive: bool = False,
 ) -> list[WorkerRead]:
-    name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK):
-        forbid()
+    name = await assert_any_tab_view(session, user, ("departments", "production", "staff"))
     return await service.list_workers(
         include_inactive=include_inactive,
         reveal=role_has(name, EDIT_INVENTORY),
@@ -87,9 +81,7 @@ async def add_worker(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> WorkerRead:
-    name = await _role(session, user)
-    if not role_has(name, EDIT_INVENTORY):
-        forbid()
+    name = await assert_tab_permission(session, user, "departments", "edit")
     return await service.add_worker(operation_id, data, reveal=True, wages=_sees_wages(name))
 
 
@@ -101,7 +93,5 @@ async def update_worker(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> WorkerRead:
-    name = await _role(session, user)
-    if not role_has(name, EDIT_INVENTORY):
-        forbid()
+    name = await assert_tab_permission(session, user, "departments", "edit")
     return await service.update_worker(worker_id, data, reveal=True, wages=_sees_wages(name))

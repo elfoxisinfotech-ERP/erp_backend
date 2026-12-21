@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import CurrentUserDep, LedgerServiceDep
+from app.api.dependencies import CurrentUserDep, LedgerServiceDep, assert_tab_permission
 from app.api.routes.ledger.ledger_schemas import LedgerRead, LedgerRowRead
 from app.api.routes.user.user_model import Role
 from app.api.security.permissions import can_see_prices, forbid
@@ -24,6 +24,7 @@ async def payment_ledger(
     range_end: date | None = Query(None, alias="to"),
     sort: str = Query("date", pattern=r"^(date|name|outstanding|oldest)$"),
 ) -> LedgerRead:
+    await assert_tab_permission(session, user, "payments", "view")
     role = await session.get(Role, user.role_id)
     if not can_see_prices(role.role_name if role else None):
         forbid()

@@ -57,6 +57,7 @@ class RawMaterialCreate(BaseModel):
     thickness: str | None = Field(default=None, max_length=32)
     grade: str | None = Field(default=None, max_length=32)
     size: str | None = Field(default=None, max_length=64)
+    item_class: str = "RAW_MATERIAL"
 
 
 class RawMaterialUpdate(BaseModel):
@@ -75,6 +76,7 @@ class RawMaterialUpdate(BaseModel):
     thickness: str | None = Field(default=None, max_length=32)
     grade: str | None = Field(default=None, max_length=32)
     size: str | None = Field(default=None, max_length=64)
+    item_class: str | None = None
 
 
 class RawMaterialRead(BaseModel):
@@ -98,6 +100,7 @@ class RawMaterialRead(BaseModel):
     size: str | None = None
     parent_raw_material_id: UUID | None = None
     is_remnant: bool = False
+    item_class: str = "RAW_MATERIAL"
     on_hand: Decimal | None = None
     held: Decimal | None = None
     available: Decimal | None = None
@@ -109,6 +112,39 @@ class RawMaterialOption(BaseModel):
     name: str
     kind: str
     stock_group: str = "core"
+    item_class: str = "RAW_MATERIAL"
+
+
+class MaterialLedgerItem(BaseModel):
+    id: UUID
+    name: str
+    item_class: str
+    category: str
+    unit: str
+
+
+class MaterialLedgerLocation(BaseModel):
+    location_name: str
+    quantity: Decimal
+
+
+class MaterialLedgerEntry(BaseModel):
+    date: datetime
+    source_type: str
+    reference_no: str
+    reference_id: UUID | None = None
+    location_name: str
+    qty_in: Decimal
+    qty_out: Decimal
+    notes: str | None = None
+
+
+class MaterialLedgerRead(BaseModel):
+    item: MaterialLedgerItem
+    total_stock: Decimal
+    stock_by_location: list[MaterialLedgerLocation]
+    entries: list[MaterialLedgerEntry]
+    total_entries: int
 
 
 class MaterialHoldRead(BaseModel):

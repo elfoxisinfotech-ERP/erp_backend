@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from sqlalchemy import Boolean, false
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field
 
 from app.db.base import Entity
@@ -37,3 +38,5 @@ class User(Entity, table=True):
         nullable=False,
         sa_column_kwargs={"server_default": false()},
     )
+    tab_permissions: dict | None = Field(default=None, sa_type=JSONB, nullable=True)
+    access_notice: dict | None = Field(default=None, sa_type=JSONB, nullable=True)

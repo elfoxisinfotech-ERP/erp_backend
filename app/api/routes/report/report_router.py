@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import CurrentUserDep, ReportServiceDep
+from app.api.dependencies import CurrentUserDep, ReportServiceDep, assert_tab_permission
 from app.api.routes.inventory.inventory_services import InventoryService, movement_visible
 from app.api.routes.report.report_schemas import DashboardRead, PlannerRead, ProductionReport, SalesReport, ShopReport
 from app.api.routes.user.user_model import Role
@@ -32,20 +32,18 @@ def _ledger_bounds(
 
 
 async def _role(session: PGSessionDep, user: CurrentUserDep) -> str:
-    role = await session.get(Role, user.role_id)
-    name = role.role_name if role else ""
-    if not role_has(name, VIEW_REPORTS):
-        forbid()
-    return name
+    return await assert_tab_permission(session, user, "reports", "view")
 
 
 @router.get("/dashboard", response_model=DashboardRead)
 async def dashboard(
     service: ReportServiceDep,
+    session: PGSessionDep,
     user: CurrentUserDep,
     period: str = Query("today", pattern=r"^(today|yesterday|week|days7|month|days30|year)$"),
     stock_sort: str = Query("qty", pattern=r"^(qty|price|each)$"),
 ) -> DashboardRead:
+    await assert_tab_permission(session, user, "dashboard", "view")
     return await service.dashboard(user, period, stock_sort)
 
 

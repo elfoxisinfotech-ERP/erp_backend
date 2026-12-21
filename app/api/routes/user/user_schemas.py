@@ -33,6 +33,7 @@ class UserUpdate(BaseModel):
     password: str | None = Field(default=None, min_length=8, max_length=128)
     role_id: UUID | None = None
     identity_overridden: bool | None = None
+    tab_permissions: dict | None = None
 
 
 class ProfileUpdate(BaseModel):
@@ -51,6 +52,9 @@ class UserRead(BaseModel):
     role_id: UUID
     role_name: str | None = None
     identity_overridden: bool = False
+    tab_permissions: dict | None = None
+    effective_tab_permissions: dict | None = None
+    access_notice: dict | None = None
 
 
 class UserRemove(BaseModel):

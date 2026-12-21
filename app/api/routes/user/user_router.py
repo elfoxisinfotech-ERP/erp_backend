@@ -3,7 +3,13 @@ from uuid import UUID
 from fastapi import APIRouter, Response, status
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import AdminUserDep, CurrentUserDep, UserServiceDep
+from app.api.dependencies import (
+    AdminUserDep,
+    CurrentUserDep,
+    UserServiceDep,
+    assert_any_tab_view,
+    assert_tab_permission,
+)
 from app.api.routes.user.user_model import Role, User
 from app.api.security.permissions import EDIT_INVENTORY, MANAGE_PURCHASING, MANAGE_SALES, forbid, role_has
 from sqlmodel import select
@@ -28,8 +34,12 @@ router = APIRouter(tags=["users"])
 
 @router.get("/roles", response_model=PaginatedResponse[RoleRead])
 async def list_roles(
-    service: UserServiceDep, pagination: PaginationDep, _: AdminUserDep
+    service: UserServiceDep,
+    pagination: PaginationDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PaginatedResponse[RoleRead]:
+    await assert_tab_permission(session, user, "users", "view")
     return await service.list_roles(pagination)
 
 
@@ -85,17 +95,20 @@ async def change_password(
 async def list_users(
     service: UserServiceDep,
     pagination: PaginationDep,
-    _: AdminUserDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> PaginatedResponse[UserRead]:
+    await assert_tab_permission(session, user, "users", "view")
     return await service.list_users(pagination)
 
 
 @router.get("/users/options")
 async def user_options(session: PGSessionDep, user: CurrentUserDep) -> list[dict]:
-    role = await session.get(Role, user.role_id)
-    name = role.role_name if role else ""
-    if not (role_has(name, MANAGE_SALES) or role_has(name, EDIT_INVENTORY) or role_has(name, MANAGE_PURCHASING)):
-        forbid()
+    await assert_any_tab_view(
+        session,
+        user,
+        ("users", "sales", "purchases", "production", "materials", "products", "departments"),
+    )
     rows = await session.scalars(select(User).order_by(User.first_name))
     return [
         {"id": row.id, "first_name": row.first_name, "last_name": row.last_name}
@@ -105,15 +118,28 @@ async def user_options(session: PGSessionDep, user: CurrentUserDep) -> list[dict
 
 @router.post("/users", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 async def create_user(
-    data: UserCreate, service: UserServiceDep, actor: AdminUserDep
+    data: UserCreate,
+    service: UserServiceDep,
+    session: PGSessionDep,
+    actor: CurrentUserDep,
 ) -> UserRead:
+    await assert_tab_permission(session, actor, "users", "edit")
     return await service.create_user(data, actor)
+
+
+@router.post("/users/me/access-notice/ack", response_model=UserRead)
+async def ack_access_notice(user: CurrentUserDep, service: UserServiceDep) -> UserRead:
+    return await service.ack_access_notice(user)
 
 
 @router.get("/users/{user_id}", response_model=UserRead)
 async def get_user(
-    user_id: UUID, service: UserServiceDep, _: AdminUserDep
+    user_id: UUID,
+    service: UserServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
 ) -> UserRead:
+    await assert_tab_permission(session, user, "users", "view")
     return await service.get_user(user_id)
 
 
@@ -122,8 +148,10 @@ async def update_user(
     user_id: UUID,
     data: UserUpdate,
     service: UserServiceDep,
-    actor: AdminUserDep,
+    session: PGSessionDep,
+    actor: CurrentUserDep,
 ) -> UserRead:
+    await assert_tab_permission(session, actor, "users", "edit")
     return await service.update_user(user_id, data, actor)
 
 
@@ -132,11 +160,19 @@ async def remove_user(
     user_id: UUID,
     data: UserRemove,
     service: UserServiceDep,
-    actor: AdminUserDep,
+    session: PGSessionDep,
+    actor: CurrentUserDep,
 ) -> UserRemoveResult:
+    await assert_tab_permission(session, actor, "users", "edit")
     return await service.remove_user(user_id, actor, reason=data.reason, notify=True)
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_user(user_id: UUID, service: UserServiceDep, actor: AdminUserDep) -> None:
+async def delete_user(
+    user_id: UUID,
+    service: UserServiceDep,
+    session: PGSessionDep,
+    actor: CurrentUserDep,
+) -> None:
+    await assert_tab_permission(session, actor, "users", "edit")
     await service.delete_user(user_id, actor)

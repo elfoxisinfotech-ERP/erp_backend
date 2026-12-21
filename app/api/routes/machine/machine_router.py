@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, status
 
 from app.api.db_dependency import PGSessionDep
-from app.api.dependencies import CurrentUserDep, MachineServiceDep
+from app.api.dependencies import CurrentUserDep, MachineServiceDep, assert_any_tab_view, assert_tab_permission
 from app.api.routes.machine.machine_schemas import MachineCreate, MachineRead, MachineUpdate
 from app.api.routes.user.user_model import Role
 from app.api.security.permissions import EDIT_INVENTORY, VIEW_ASSIGNED_WORK, forbid, role_has
@@ -23,9 +23,7 @@ async def list_machines(
     user: CurrentUserDep,
     operation_id: UUID | None = None,
 ) -> list[MachineRead]:
-    name = await _role(session, user)
-    if not role_has(name, VIEW_ASSIGNED_WORK):
-        forbid()
+    await assert_any_tab_view(session, user, ("departments", "production", "staff"))
     return await service.list_machines(operation_id)
 
 
@@ -36,9 +34,7 @@ async def create_machine(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> MachineRead:
-    name = await _role(session, user)
-    if not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await assert_tab_permission(session, user, "departments", "edit")
     return await service.create_machine(data)
 
 
@@ -50,7 +46,5 @@ async def update_machine(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> MachineRead:
-    name = await _role(session, user)
-    if not role_has(name, EDIT_INVENTORY):
-        forbid()
+    await assert_tab_permission(session, user, "departments", "edit")
     return await service.update_machine(machine_id, data)
