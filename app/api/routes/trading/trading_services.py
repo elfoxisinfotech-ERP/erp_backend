@@ -236,6 +236,65 @@ class TradingService:
             "incoming_qty": _qty(incoming["qty"]),
         }
 
+    async def catalog_period(self, role_name: str, from_date, to_date) -> list[dict]:
+        prices = can_see_prices(role_name)
+        rows = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT
+                      p.id,
+                      p.product_name AS name,
+                      p.sku_number AS sku,
+                      p.product_type,
+                      coalesce((SELECT sum(l.quantity) FROM purchase_order_lines l
+                                JOIN purchase_orders o ON o.id = l.purchase_order_id
+                                WHERE l.product_id = p.id AND o.stock_received
+                                  AND o.updated_at::date >= :from_date
+                                  AND o.updated_at::date <= :to_date), 0) AS purchased_qty,
+                      coalesce((SELECT sum(l.quantity) FROM sales_order_lines l
+                                JOIN sales_orders o ON o.id = l.sales_order_id
+                                WHERE l.product_id = p.id AND o.status <> 'cancelled'
+                                  AND o.created_at::date >= :from_date
+                                  AND o.created_at::date <= :to_date), 0) AS sold_qty,
+                      coalesce((SELECT sum(l.quantity) FROM sales_order_lines l
+                                JOIN sales_orders o ON o.id = l.sales_order_id
+                                WHERE l.product_id = p.id AND o.status IN ('delivered', 'dispatched')
+                                  AND o.updated_at::date >= :from_date
+                                  AND o.updated_at::date <= :to_date), 0) AS dispatched_qty,
+                      coalesce((SELECT sum(l.quantity * l.unit_price) FROM sales_order_lines l
+                                JOIN sales_orders o ON o.id = l.sales_order_id
+                                WHERE l.product_id = p.id AND o.status <> 'cancelled' AND o.gst_billing
+                                  AND o.created_at::date >= :from_date
+                                  AND o.created_at::date <= :to_date), 0) AS gst_revenue,
+                      coalesce((SELECT sum(l.quantity * l.unit_price) FROM sales_order_lines l
+                                JOIN sales_orders o ON o.id = l.sales_order_id
+                                WHERE l.product_id = p.id AND o.status <> 'cancelled' AND NOT o.gst_billing
+                                  AND o.created_at::date >= :from_date
+                                  AND o.created_at::date <= :to_date), 0) AS nongst_revenue
+                    FROM products p
+                    WHERE p.product_type IN ('manufactured', 'purchased', 'both')
+                    ORDER BY p.product_name
+                    """
+                ),
+                {"from_date": from_date, "to_date": to_date},
+            )
+        ).mappings().all()
+        return [
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "sku": row["sku"],
+                "product_type": row["product_type"],
+                "purchased_qty": _qty(row["purchased_qty"]),
+                "sold_qty": _qty(row["sold_qty"]),
+                "dispatched_qty": _qty(row["dispatched_qty"]),
+                "gst_revenue": _money(row["gst_revenue"]) if prices else None,
+                "nongst_revenue": _money(row["nongst_revenue"]) if prices else None,
+            }
+            for row in rows
+        ]
+
 
 def _period_start(period: str) -> datetime:
     if period != "month":

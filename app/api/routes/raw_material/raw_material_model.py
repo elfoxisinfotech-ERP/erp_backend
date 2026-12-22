@@ -72,3 +72,5 @@ class RawMaterial(Entity, table=True):
     )
     is_remnant: bool = Field(default=False, nullable=False)
     item_class: str = Field(default="RAW_MATERIAL", max_length=16, nullable=False, index=True)
+    scrap_source: str | None = Field(default=None, max_length=16, nullable=True)
+    tax_handling_mode: str | None = Field(default=None, max_length=16, nullable=True)

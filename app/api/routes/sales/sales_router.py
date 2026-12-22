@@ -22,7 +22,8 @@ from app.api.routes.sales.sales_schemas import (
     SalesReceipt,
 )
 from app.api.routes.user.user_model import Role
-from app.api.dependencies import assert_tab_permission
+from app.api.dependencies import assert_any_tab_edit, assert_any_tab_view, assert_tab_permission
+from app.api.routes.invoice.whatsapp_send import WhatsAppChallanSend, WhatsAppPreview, WhatsAppSendBody, WhatsAppSendRead
 from app.api.security.permissions import can_see_prices
 from app.api.schemas.pagination import PaginatedResponse, PaginationDep
 
@@ -55,7 +56,7 @@ async def create_sale(
 async def list_orders(
     service: SalesOrderServiceDep, session: PGSessionDep, user: CurrentUserDep
 ) -> list[SalesOrderRead]:
-    name = await _sales_role(session, user, "view")
+    name = await _dispatch_or_sales(session, user, "view")
     return await service.list_orders(show_prices=can_see_prices(name))
 
 
@@ -85,7 +86,7 @@ async def get_order(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> SalesOrderRead:
-    name = await _sales_role(session, user, "view")
+    name = await _dispatch_or_sales(session, user, "view")
     return await service.get_order(order_id, show_prices=can_see_prices(name))
 
 
@@ -123,7 +124,7 @@ async def record_sales_receipt(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> SalesOrderRead:
-    name = await _sales_role(session, user)
+    name = await _dispatch_or_sales(session, user)
     return await service.record_receipt(order_id, data.attachment_id, user, show_prices=can_see_prices(name))
 
 
@@ -134,7 +135,7 @@ async def dispatch_order(
     session: PGSessionDep,
     user: CurrentUserDep,
 ) -> SalesOrderRead:
-    name = await _sales_role(session, user)
+    name = await _dispatch_or_sales(session, user)
     return await service.dispatch(order_id, user, show_prices=can_see_prices(name))
 
 
@@ -196,5 +197,33 @@ async def delete_sale(
     await service.delete_sale(sale_id)
 
 
+@router.get("/orders/{order_id}/challan-whatsapp", response_model=WhatsAppPreview)
+async def preview_challan_whatsapp(
+    order_id: UUID,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> WhatsAppPreview:
+    await _dispatch_or_sales(session, user, "view")
+    return await WhatsAppChallanSend(session).preview(order_id)
+
+
+@router.post("/orders/{order_id}/challan-whatsapp", response_model=WhatsAppSendRead)
+async def send_challan_whatsapp(
+    order_id: UUID,
+    body: WhatsAppSendBody,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+    attachments: AttachmentServiceDep,
+) -> WhatsAppSendRead:
+    await _dispatch_or_sales(session, user)
+    return await WhatsAppChallanSend(session).send(order_id, body, user, attachments)
+
+
 async def _sales_role(session: PGSessionDep, user: CurrentUserDep, mode: str = "edit") -> str:
     return await assert_tab_permission(session, user, "sales", "view" if mode == "view" else "edit")
+
+
+async def _dispatch_or_sales(session: PGSessionDep, user: CurrentUserDep, mode: str = "edit") -> str:
+    if mode == "view":
+        return await assert_any_tab_view(session, user, ("sales", "dispatch"))
+    return await assert_any_tab_edit(session, user, ("sales", "dispatch"))

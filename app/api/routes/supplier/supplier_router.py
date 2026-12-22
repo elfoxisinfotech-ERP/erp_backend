@@ -29,9 +29,10 @@ async def list_suppliers(
     session: PGSessionDep,
     user: CurrentUserDep,
     q: str | None = Query(default=None),
+    vendor_supply_type: str | None = Query(default=None),
 ) -> PaginatedResponse[SupplierRead]:
     await assert_any_tab_view(session, user, _SUPPLIER_LOOKUPS)
-    return await service.list_suppliers(pagination, q)
+    return await service.list_suppliers(pagination, q, vendor_supply_type)
 
 
 @router.post("/suppliers", response_model=SupplierRead, status_code=status.HTTP_201_CREATED)

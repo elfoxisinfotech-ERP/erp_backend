@@ -15,6 +15,8 @@ class SupplierCreate(BaseModel):
     payment_terms: str | None = Field(default=None, max_length=120)
     alt_number: str | None = Field(default=None, max_length=20)
     supply_kind: str = "both"
+    vendor_supply_type: str | None = None
+    tax_handling_mode: str = "GST_ONLY"
     raw_material_ids: list[UUID] = []
     product_ids: list[UUID] = []
 
@@ -31,6 +33,8 @@ class SupplierUpdate(BaseModel):
     payment_terms: str | None = Field(default=None, max_length=120)
     alt_number: str | None = Field(default=None, max_length=20)
     supply_kind: str | None = None
+    vendor_supply_type: str | None = None
+    tax_handling_mode: str | None = None
     raw_material_ids: list[UUID] | None = None
     product_ids: list[UUID] | None = None
 
@@ -50,6 +54,8 @@ class SupplierRead(BaseModel):
     payment_terms: str | None = None
     alt_number: str | None
     supply_kind: str = "both"
+    vendor_supply_type: str = "RAW_MATERIAL"
+    tax_handling_mode: str = "GST_ONLY"
     raw_material_ids: list[UUID] = []
     product_ids: list[UUID] = []
 

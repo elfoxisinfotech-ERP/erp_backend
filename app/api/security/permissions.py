@@ -86,7 +86,8 @@ TAB_PERMISSION_REGISTRY: dict[str, str] = {
     "products": "Products Catalog",
     "materials": "Raw Materials",
     "purchases": "Purchase Orders",
-    "sales": "Sales & Dispatch",
+    "sales": "Sales",
+    "dispatch": "Dispatch",
     "customers": "Customer Clients",
     "suppliers": "Supplier Vendors",
     "accountant": "Approval Queue",
@@ -121,6 +122,7 @@ _ACCOUNTANT_TABS = (
     "materials",
     "purchases",
     "sales",
+    "dispatch",
     "customers",
     "suppliers",
     "accountant",
@@ -142,6 +144,11 @@ def validate_tab_permissions(raw: Any) -> TabMap | None:
         return None
     if not isinstance(raw, dict):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tab_permissions must be an object")
+    if "sales_dispatch" in raw:
+        raw = dict(raw)
+        raw.setdefault("sales", raw["sales_dispatch"])
+        raw.setdefault("dispatch", raw["sales_dispatch"])
+        raw.pop("sales_dispatch", None)
     unknown = [key for key in raw if key not in TAB_PERMISSION_REGISTRY]
     if unknown:
         raise HTTPException(
@@ -172,6 +179,12 @@ def effective_tab_permissions(stored: Any, role_name: str | None) -> TabMap:
         custom = validate_tab_permissions(stored) or {}
         for key, value in custom.items():
             resolved[key] = value
+        if "dispatch" not in custom:
+            source = custom.get("sales") or custom.get("sales_dispatch")
+            if source:
+                resolved["dispatch"] = dict(source)
+        if "sales" not in custom and custom.get("sales_dispatch"):
+            resolved["sales"] = dict(custom["sales_dispatch"])
         for key in TAB_PERMISSION_REGISTRY:
             resolved.setdefault(key, {"view": False, "edit": False})
     if role_name == "super_admin":

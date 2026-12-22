@@ -8,6 +8,7 @@ from app.api.dependencies import (
     CurrentUserDep,
     PurchaseFlowServiceDep,
     PurchaseOrderServiceDep,
+    RawMaterialServiceDep,
     assert_tab_permission,
 )
 from app.api.routes.user.user_model import Role
@@ -22,6 +23,7 @@ from app.api.security.permissions import (
     forbid,
     role_has,
 )
+from app.api.routes.raw_material.raw_material_schemas import RawMaterialCreate, RawMaterialRead
 from app.api.routes.purchase_order.purchase_order_schemas import (
     ReceiptInspect,
     PurchaseOrderProductCreate,
@@ -35,6 +37,22 @@ from app.api.routes.purchase_order.purchase_order_schemas import (
 from app.api.schemas.pagination import PaginatedResponse, PaginationDep
 
 router = APIRouter(tags=["purchase orders"])
+
+
+@router.post(
+    "/purchase-orders/items",
+    response_model=RawMaterialRead,
+    status_code=status.HTTP_201_CREATED,
+    response_model_exclude_none=True,
+)
+async def create_purchase_item(
+    data: RawMaterialCreate,
+    service: RawMaterialServiceDep,
+    session: PGSessionDep,
+    user: CurrentUserDep,
+) -> RawMaterialRead:
+    role_name = await _purchase_role(session, user, "edit")
+    return await service.create_material(data, show_prices=can_see_prices(role_name))
 
 
 @router.get(

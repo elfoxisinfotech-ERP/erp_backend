@@ -25,8 +25,10 @@ from app.utility.whatsapp import (
     format_rupees,
     next_delivery_status,
     pdf_filename,
+    require_challan_config,
     require_send_config,
     send_document_template,
+    send_media_template,
     whatsapp_destination,
 )
 
@@ -253,3 +255,73 @@ async def apply_status_payload(session: AsyncSession, payload: dict) -> None:
         changed = True
     if changed:
         await commit_or_conflict(session)
+
+
+class WhatsAppChallanSend:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def preview(self, order_id: UUID) -> WhatsAppPreview:
+        order, customer, stored = await self._bundle(order_id)
+        destination = self._destination(customer)
+        return WhatsAppPreview(
+            route_label=destination.route_label,
+            masked_number=destination.masked_number,
+            document_number=str(order.id)[:8].upper(),
+            document_label="Challan",
+        )
+
+    async def send(
+        self,
+        order_id: UUID,
+        body: WhatsAppSendBody,
+        actor: User,
+        attachments: AttachmentService,
+    ) -> WhatsAppSendRead:
+        if not body.confirm:
+            raise HTTPException(status_code=400, detail="Confirm the WhatsApp send before it is sent.")
+        order, customer, stored = await self._bundle(order_id)
+        if not customer.whatsapp_opt_in:
+            raise HTTPException(status_code=400, detail="This customer has opted out of WhatsApp.")
+        try:
+            settings, template_name = require_challan_config(stored.content_type)
+        except WhatsAppConfigError as exc:
+            raise HTTPException(status_code=503, detail=exc.detail) from exc
+        destination = self._destination(customer)
+        payload = await attachments.read_bytes(stored.object_key)
+        try:
+            result = await send_media_template(
+                destination.phone,
+                payload,
+                stored.filename or "challan",
+                template_name,
+                [customer.name, "Challan", str(order.id)[:8].upper(), order.vehicle_plate or "-"],
+                content_type=stored.content_type,
+                settings=settings,
+            )
+        except WhatsAppSendError as exc:
+            raise HTTPException(status_code=502, detail=exc.detail) from exc
+        except WhatsAppConfigError as exc:
+            raise HTTPException(status_code=503, detail=exc.detail) from exc
+        return WhatsAppSendRead(
+            status="SENT",
+            sent_at=utcnow(),
+            route_label=destination.route_label,
+            masked_number=destination.masked_number,
+            document_number=str(order.id)[:8].upper(),
+            document_label="Challan",
+        )
+
+    async def _bundle(self, order_id: UUID) -> tuple[SalesOrder, Customer, Attachment]:
+        order = await get_or_404(self.session, SalesOrder, order_id)
+        if order.receipt_attachment_id is None:
+            raise HTTPException(status_code=404, detail="Upload the challan photo before sending it.")
+        customer = await get_or_404(self.session, Customer, order.customer_id)
+        stored = await get_or_404(self.session, Attachment, order.receipt_attachment_id)
+        return order, customer, stored
+
+    def _destination(self, customer: Customer):
+        try:
+            return whatsapp_destination(customer)
+        except WhatsAppNumberError as exc:
+            raise HTTPException(status_code=400, detail=exc.detail) from exc

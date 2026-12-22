@@ -85,6 +85,7 @@ class SalesOrderRead(BaseModel):
     id: UUID
     customer_id: UUID
     customer_name: str | None = None
+    customer_address: str | None = None
     notes: str | None
     status: str
     packaging_user_id: UUID | None

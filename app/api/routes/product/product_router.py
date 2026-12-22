@@ -217,6 +217,22 @@ async def list_products(
     )
 
 
+@router.get("/products/period-stats")
+async def product_period_stats(
+    session: PGSessionDep,
+    user: CurrentUserDep,
+    from_date: date = Query(...),
+    to_date: date = Query(...),
+) -> list[dict]:
+    from app.api.routes.trading.trading_services import TradingService, role_name_for
+
+    if to_date < from_date:
+        raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
+    name = await role_name_for(session, user)
+    await assert_tab_permission(session, user, "products", "view")
+    return await TradingService(session).catalog_period(name, from_date, to_date)
+
+
 @router.get("/products/activity", response_model=list[ProductActivityRead])
 async def product_activity(
     service: ProductServiceDep,
