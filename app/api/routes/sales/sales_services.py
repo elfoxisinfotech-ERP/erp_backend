@@ -76,6 +76,12 @@ class SalesOrderService:
                       o.dispatch_by,
                       o.turnaround_days,
                       o.gst_billing,
+                      o.transport_mode,
+                      o.driver_name,
+                      o.carrier_phone,
+                      o.vehicle_plate,
+                      o.receipt_attachment_id,
+                      c.address AS customer_address,
                       coalesce((
                         SELECT json_agg(json_build_object(
                           'id', l.id,
@@ -136,6 +142,12 @@ class SalesOrderService:
                     dispatch_by=row["dispatch_by"],
                     turnaround_days=row["turnaround_days"],
                     gst_billing=row["gst_billing"],
+                    transport_mode=row["transport_mode"],
+                    driver_name=row["driver_name"],
+                    carrier_phone=row["carrier_phone"],
+                    vehicle_plate=row["vehicle_plate"],
+                    receipt_attachment_id=row["receipt_attachment_id"],
+                    customer_address=row["customer_address"],
                     lines=[
                         SalesOrderLineRead(
                             id=line["id"],
@@ -612,6 +624,7 @@ class SalesOrderService:
             dispatch_by=order.dispatch_by,
             turnaround_days=order.turnaround_days,
             gst_billing=order.gst_billing,
+            customer_address=customer.address if customer else None,
             transport_mode=order.transport_mode,
             driver_name=order.driver_name,
             carrier_phone=order.carrier_phone,

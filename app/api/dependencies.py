@@ -97,6 +97,18 @@ async def assert_any_tab_view(
     return name
 
 
+async def assert_any_tab_edit(
+    session: PGSessionDep,
+    user: User,
+    tab_keys: tuple[str, ...],
+) -> str:
+    name = await role_name_of(session, user)
+    permissions = effective_tab_permissions(user.tab_permissions, name)
+    if not any(tab_allows(permissions, key, "edit") for key in tab_keys):
+        forbid("You do not have access to this tab")
+    return name
+
+
 def require_tab_permission(tab_key: str, mode: TabMode = "view"):
     async def _dependency(
         session: PGSessionDep,

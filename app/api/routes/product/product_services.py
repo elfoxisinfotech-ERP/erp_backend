@@ -239,7 +239,7 @@ class ProductService:
         from app.api.routes.inventory.inventory_model import StockReservation
         from app.api.routes.production.production_model import ProductionJob
 
-        filters = []
+        filters = [Product.product_type.in_(("manufactured", "purchased", "both"))]
         if query and query.strip():
             like = f"%{query.strip()}%"
             filters.append(or_(Product.product_name.ilike(like), Product.sku_number.ilike(like)))
@@ -316,6 +316,7 @@ class ProductService:
         return await product_record(self.session, product_id, show_prices=show_prices)
 
     async def create_product(self, data: ProductCreate, *, show_prices: bool) -> ProductRead:
+        data.product_type = self._normalize_type(data.product_type)
         self._check_type(data.product_type)
         row = await create_model(self.session, Product, data)
         return await self._present(row, show_prices)
@@ -324,6 +325,7 @@ class ProductService:
         self, product_id: UUID, data: ProductUpdate, *, show_prices: bool
     ) -> ProductRead:
         if data.product_type is not None:
+            data.product_type = self._normalize_type(data.product_type)
             self._check_type(data.product_type)
         row = await update_model(self.session, Product, product_id, data)
         return await self._present(row, show_prices)
@@ -508,6 +510,14 @@ class ProductService:
             )
             for product_id in product_ids
         ]
+
+    @staticmethod
+    def _normalize_type(value: str) -> str:
+        aliases = {
+            "FINISHED_PURCHASED": "purchased",
+            "MANUFACTURED": "manufactured",
+        }
+        return aliases.get(value, value)
 
     @staticmethod
     def _check_type(value: str) -> None:

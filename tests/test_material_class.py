@@ -10,7 +10,8 @@ def test_bought_parts_default_to_part() -> None:
     service = RawMaterialService.__new__(RawMaterialService)
     assert service._resolved_class(None, "bought parts") == "PART"
     assert service._resolved_class(None, "pharma") == "RAW_MATERIAL"
-    assert service._resolved_class("OTHER", "circle") == "OTHER"
+    assert service._resolved_class("OTHER", "circle") == "SCRAP"
+    assert service._resolved_class("SCRAP", "circle") == "SCRAP"
 
 
 def test_ledger_entry_splits_in_and_out() -> None:

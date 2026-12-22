@@ -52,12 +52,15 @@ class RawMaterialCreate(BaseModel):
     kind: str = "sheet"
     stock_group: str = "core"
     responsible_user_id: UUID | None = None
-    category_id: UUID
+    category_id: UUID | None = None
     supplier_id: UUID | None = None
     thickness: str | None = Field(default=None, max_length=32)
     grade: str | None = Field(default=None, max_length=32)
     size: str | None = Field(default=None, max_length=64)
     item_class: str = "RAW_MATERIAL"
+    scrap_source: str | None = Field(default=None, max_length=16)
+    tax_handling_mode: str | None = Field(default=None, max_length=16)
+    parent_raw_material_id: UUID | None = None
 
 
 class RawMaterialUpdate(BaseModel):
@@ -77,6 +80,9 @@ class RawMaterialUpdate(BaseModel):
     grade: str | None = Field(default=None, max_length=32)
     size: str | None = Field(default=None, max_length=64)
     item_class: str | None = None
+    scrap_source: str | None = Field(default=None, max_length=16)
+    tax_handling_mode: str | None = Field(default=None, max_length=16)
+    parent_raw_material_id: UUID | None = None
 
 
 class RawMaterialRead(BaseModel):
@@ -101,6 +107,8 @@ class RawMaterialRead(BaseModel):
     parent_raw_material_id: UUID | None = None
     is_remnant: bool = False
     item_class: str = "RAW_MATERIAL"
+    scrap_source: str | None = None
+    tax_handling_mode: str | None = None
     on_hand: Decimal | None = None
     held: Decimal | None = None
     available: Decimal | None = None

@@ -745,6 +745,8 @@ class PurchaseFlowService:
                     "id": order.id,
                     "supplier_id": None if staff_view else order.supplier_id,
                     "supplier_name": None if staff_view else (supplier.supplier_company_name if supplier else None),
+                    "supplier_address": None if staff_view else (supplier.address if supplier else None),
+                    "tax_handling_mode": None if staff_view else (supplier.tax_handling_mode if supplier else None),
                     "notes": order.notes,
                     "challan_number": order.challan_number,
                     "challan_note": order.challan_note,

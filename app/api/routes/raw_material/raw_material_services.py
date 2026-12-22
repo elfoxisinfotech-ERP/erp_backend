@@ -41,7 +41,9 @@ from app.db.repository import (
 
 _KINDS = {"sheet", "polish", "color", "other"}
 _GROUPS = {"core", "other"}
-_ITEM_CLASSES = {"RAW_MATERIAL", "PART", "OTHER"}
+_ITEM_CLASSES = {"RAW_MATERIAL", "PART", "SCRAP", "OTHER"}
+_SCRAP_SOURCES = {"RAW_MATERIAL", "OPERATIONAL"}
+_TAX_MODES = {"GST_ONLY", "BOTH"}
 _SHEET_FAMILIES = {"pharma", "pl"}
 _OTHER_FAMILIES = {"circle", "bought parts"}
 _FAMILIES = _SHEET_FAMILIES | _OTHER_FAMILIES
@@ -132,9 +134,10 @@ class RawMaterialService:
         statement = select(RawMaterial)
         count = select(func.count()).select_from(RawMaterial)
         if item_class:
-            self._item_class(item_class)
-            statement = statement.where(RawMaterial.item_class == item_class)
-            count = count.where(RawMaterial.item_class == item_class)
+            chosen = "SCRAP" if item_class == "OTHER" else item_class
+            self._item_class(chosen)
+            statement = statement.where(RawMaterial.item_class == chosen)
+            count = count.where(RawMaterial.item_class == chosen)
         if remnants:
             statement = statement.where(RawMaterial.is_remnant.is_(True))
             count = count.where(RawMaterial.is_remnant.is_(True))
@@ -261,22 +264,32 @@ class RawMaterialService:
 
     async def create_material(self, data: RawMaterialCreate, *, show_prices: bool) -> RawMaterialRead:
         self._group(data.stock_group)
-        family = await self._family(data.category_id)
+        item_class = "SCRAP" if data.item_class == "OTHER" else data.item_class
+        category_id = data.category_id
+        if item_class == "PART" and category_id is None:
+            category_id = (await self._named_category("Bought parts")).id
+        if item_class == "RAW_MATERIAL" and category_id is None:
+            raise HTTPException(status_code=400, detail="Choose a category")
+        family = await self._family(category_id) if category_id else ""
         if data.supplier_id is not None:
             await self._assert_material_supplier(data.supplier_id)
         payload = data.model_dump()
-        payload["item_class"] = self._resolved_class(payload.get("item_class"), family)
+        payload["category_id"] = category_id
+        payload["item_class"] = self._resolved_class(item_class, family)
+        self._scrap_fields(payload)
         row = RawMaterial.model_validate(payload)
-        row.kind = _kind_for(family, data.kind)
+        row.kind = _kind_for(family, data.kind) if family else (data.kind if data.kind in _KINDS else "other")
         row.thickness = _blank(row.thickness)
         row.grade = _blank(row.grade)
         row.size = _blank(row.size)
-        if family == "bought parts":
+        if family == "bought parts" and row.item_class != "PART":
             row.thickness = None
             row.grade = None
             row.size = None
         row.is_remnant = False
-        row.parent_raw_material_id = None
+        if row.item_class != "SCRAP":
+            row.parent_raw_material_id = None
+            row.scrap_source = None
         self.session.add(row)
         await self.session.flush()
         if data.supplier_id is not None:
@@ -299,7 +312,7 @@ class RawMaterialService:
             family = await self._family(category_id)
             requested = changes.get("kind", row.kind)
             changes["kind"] = _kind_for(family, requested)
-            if family == "bought parts":
+            if family == "bought parts" and (changes.get("item_class") or row.item_class) != "PART":
                 changes["thickness"] = None
                 changes["grade"] = None
                 changes["size"] = None
@@ -458,12 +471,32 @@ class RawMaterialService:
     @staticmethod
     def _item_class(value: str) -> None:
         if value not in _ITEM_CLASSES:
-            raise HTTPException(status_code=400, detail="item_class must be RAW_MATERIAL, PART, or OTHER")
+            raise HTTPException(status_code=400, detail="item_class must be RAW_MATERIAL, PART, or SCRAP")
 
     def _resolved_class(self, value: str | None, family: str) -> str:
         chosen = value or ("PART" if family == "bought parts" else "RAW_MATERIAL")
+        if chosen == "OTHER":
+            chosen = "SCRAP"
         self._item_class(chosen)
         return chosen
+
+    @staticmethod
+    def _scrap_fields(payload: dict) -> None:
+        item_class = payload.get("item_class")
+        source = payload.get("scrap_source")
+        mode = payload.get("tax_handling_mode")
+        if item_class != "SCRAP":
+            payload["scrap_source"] = None
+            if mode and mode not in _TAX_MODES:
+                raise HTTPException(status_code=400, detail="tax_handling_mode must be GST_ONLY or BOTH")
+            return
+        if source not in _SCRAP_SOURCES:
+            raise HTTPException(status_code=400, detail="scrap_source must be RAW_MATERIAL or OPERATIONAL")
+        if not mode:
+            mode = "GST_ONLY" if source == "RAW_MATERIAL" else "BOTH"
+        if mode not in _TAX_MODES:
+            raise HTTPException(status_code=400, detail="tax_handling_mode must be GST_ONLY or BOTH")
+        payload["tax_handling_mode"] = mode
 
 
 def _kind_for(family: str, requested: str) -> str:

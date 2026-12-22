@@ -20,6 +20,8 @@ class Supplier(Entity, table=True):
     payment_terms: str | None = Field(default=None, max_length=120, nullable=True)
     alt_number: str | None = Field(default=None, max_length=20, nullable=True)
     supply_kind: str = Field(default="both", max_length=16, nullable=False)
+    vendor_supply_type: str = Field(default="RAW_MATERIAL", max_length=16, nullable=False)
+    tax_handling_mode: str = Field(default="GST_ONLY", max_length=16, nullable=False)
 
 
 class RawMaterialSupplier(Entity, table=True):

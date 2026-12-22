@@ -75,6 +75,10 @@ class WhatsAppSendResult:
     meta_wamid: str
 
 
+_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+_PDF_TYPE = "application/pdf"
+
+
 def require_send_config(settings: WhatsAppSettings | None = None) -> WhatsAppSettings:
     current = settings or whatsapp_settings
     missing = [
@@ -95,6 +99,35 @@ def require_send_config(settings: WhatsAppSettings | None = None) -> WhatsAppSet
             f"WhatsApp provider {current.WHATSAPP_PROVIDER} is not wired yet."
         )
     return current
+
+
+def require_challan_config(
+    content_type: str, settings: WhatsAppSettings | None = None
+) -> tuple[WhatsAppSettings, str]:
+    current = settings or whatsapp_settings
+    template_key = (
+        "META_WHATSAPP_TEMPLATE_CHALLAN_DOC"
+        if content_type == _PDF_TYPE
+        else "META_WHATSAPP_TEMPLATE_CHALLAN_IMAGE"
+    )
+    missing = [
+        name
+        for name, value in (
+            ("META_WHATSAPP_PHONE_NUMBER_ID", current.META_WHATSAPP_PHONE_NUMBER_ID),
+            ("META_WHATSAPP_ACCESS_TOKEN", current.META_WHATSAPP_ACCESS_TOKEN),
+            (template_key, getattr(current, template_key)),
+        )
+        if not value
+    ]
+    if missing:
+        raise WhatsAppConfigError(
+            "WhatsApp is not configured. Set " + ", ".join(missing) + "."
+        )
+    if current.WHATSAPP_PROVIDER != "meta_cloud":
+        raise WhatsAppConfigError(
+            f"WhatsApp provider {current.WHATSAPP_PROVIDER} is not wired yet."
+        )
+    return current, getattr(current, template_key)
 
 
 def require_webhook_config(settings: WhatsAppSettings | None = None) -> WhatsAppSettings:
@@ -245,7 +278,38 @@ async def send_document_template(
         raise WhatsAppSendError("The stored invoice file is not a PDF.")
     if len(body_params) != 4:
         raise WhatsAppSendError("The invoice template needs four values.")
-    current = require_send_config(settings)
+    return await send_media_template(
+        to_phone,
+        pdf_bytes,
+        filename,
+        template_name,
+        body_params,
+        content_type=content_type,
+        settings=settings,
+        client=client,
+        require_invoice=True,
+    )
+
+
+async def send_media_template(
+    to_phone: str,
+    payload: bytes,
+    filename: str,
+    template_name: str,
+    body_params: list[str],
+    *,
+    content_type: str,
+    settings: WhatsAppSettings | None = None,
+    client: httpx.AsyncClient | None = None,
+    require_invoice: bool = False,
+) -> WhatsAppSendResult:
+    if content_type not in {_PDF_TYPE, *_IMAGE_TYPES}:
+        raise WhatsAppSendError("WhatsApp can send a PDF or a JPEG, PNG, or WEBP photo.")
+    if not payload:
+        raise WhatsAppSendError("This file is empty.")
+    if content_type == _PDF_TYPE and not payload.startswith(b"%PDF"):
+        raise WhatsAppSendError("The stored file is not a PDF.")
+    current = require_send_config(settings) if require_invoice else (settings or whatsapp_settings)
     timeout = httpx.Timeout(15.0)
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=timeout)
@@ -253,12 +317,17 @@ async def send_document_template(
     phone_id = current.META_WHATSAPP_PHONE_NUMBER_ID
     headers = {"Authorization": f"Bearer {current.META_WHATSAPP_ACCESS_TOKEN}"}
     media_id: str | None = None
+    header_param = (
+        {"type": "document", "document": {"id": "", "filename": filename}}
+        if content_type == _PDF_TYPE
+        else {"type": "image", "image": {"id": ""}}
+    )
     try:
         upload = await http.post(
             f"https://graph.facebook.com/{version}/{phone_id}/media",
             headers=headers,
-            data={"messaging_product": "whatsapp", "type": "application/pdf"},
-            files={"file": (filename, pdf_bytes, "application/pdf")},
+            data={"messaging_product": "whatsapp", "type": content_type},
+            files={"file": (filename, payload, content_type)},
             timeout=timeout,
         )
         if upload.status_code >= 400:
@@ -267,6 +336,10 @@ async def send_document_template(
         media_id = str(upload.json().get("id") or "")
         if not media_id:
             raise WhatsAppSendError("WhatsApp did not return a media id.")
+        if content_type == _PDF_TYPE:
+            header_param["document"]["id"] = media_id
+        else:
+            header_param["image"]["id"] = media_id
         message = {
             "messaging_product": "whatsapp",
             "to": to_phone,
@@ -277,12 +350,7 @@ async def send_document_template(
                 "components": [
                     {
                         "type": "header",
-                        "parameters": [
-                            {
-                                "type": "document",
-                                "document": {"id": media_id, "filename": filename},
-                            }
-                        ],
+                        "parameters": [header_param],
                     },
                     {
                         "type": "body",
